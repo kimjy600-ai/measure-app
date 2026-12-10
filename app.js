@@ -1,0 +1,361 @@
+'use strict';
+/* 실측 노트 v0.1 — 1단계: 현장 폴더 → PDF 가져오기 → 페이지 보기 → 도면 뒤에 사진 페이지 끼우기
+ * 모든 데이터(PDF, 사진)는 폰 안(IndexedDB)에만 저장됩니다. */
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const fmtDate = t => { const d = new Date(t), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+const FUR_RE = /\b[A-Z]{2,4}-[A-Z]{1,4}-\d{1,3}(?:-\d{1,3})?\b/;   // FUR-W-01, FUR-RN-04-1 …
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
+
+/* ---------- 저장소 (폰 안) ---------- */
+const DB = {
+  db: null,
+  open() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('measure-app', 1);
+      r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('folders', { keyPath: 'id' }); d.createObjectStore('docs', { keyPath: 'id' }); d.createObjectStore('blobs'); };
+      r.onsuccess = () => { this.db = r.result; res(); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  req(store, mode, fn) {
+    return new Promise((res, rej) => {
+      const t = this.db.transaction(store, mode), q = fn(t.objectStore(store));
+      t.oncomplete = () => res(q?.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+    });
+  },
+  all(s) { return this.req(s, 'readonly', st => st.getAll()); },
+  get(s, k) { return this.req(s, 'readonly', st => st.get(k)); },
+  put(s, v, k) { return this.req(s, 'readwrite', st => st.put(v, k)); },
+  del(s, k) { return this.req(s, 'readwrite', st => st.delete(k)); },
+};
+
+/* ---------- 공용 ---------- */
+function busy(text) { $('#busyText').textContent = text; $('#busy').hidden = !text; }
+let toastT;
+function toast(text) { const t = $('#toast'); t.textContent = text; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 2600); }
+function menu(anchor, items) {
+  document.querySelector('.menu')?.remove();
+  const m = document.createElement('div'); m.className = 'menu';
+  for (const [label, fn, danger] of items) {
+    const b = document.createElement('button'); b.textContent = label; if (danger) b.className = 'danger';
+    b.addEventListener('click', () => { m.remove(); fn(); }); m.append(b);
+  }
+  document.body.append(m);
+  const r = anchor.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw)) + 'px';
+  m.style.top = (r.bottom + mh + 8 < innerHeight ? r.bottom + 4 : Math.max(8, r.top - mh - 4)) + 'px';
+  setTimeout(() => document.addEventListener('pointerdown', function off(e) { if (!m.contains(e.target)) { m.remove(); document.removeEventListener('pointerdown', off); } }), 0);
+}
+
+/* ---------- 첫 화면: 폴더 + PDF ---------- */
+const S = { folders: [], docs: [], folderId: localStorage.getItem('folderId') || null };
+
+async function renderHome() {
+  S.folders = (await DB.all('folders')).sort((a, b) => a.created - b.created);
+  S.docs = (await DB.all('docs')).sort((a, b) => b.created - a.created);
+  if (!S.folders.some(f => f.id === S.folderId)) S.folderId = S.folders[0]?.id || null;
+  localStorage.setItem('folderId', S.folderId || '');
+
+  $('#folderList').innerHTML = S.folders.map(f => {
+    const n = S.docs.filter(d => d.folderId === f.id).length;
+    return `<div class="fitem ${f.id === S.folderId ? 'sel' : ''}" data-id="${esc(f.id)}" role="button">
+      <div class="fold"></div><div class="ell"><b class="ell">${esc(f.name)}</b><span>PDF ${n}개 · ${fmtDate(f.created).slice(5, 10).replace('-', '/')}</span></div>
+      <button class="more" data-fmenu="${esc(f.id)}" aria-label="폴더 메뉴">⋯</button></div>`;
+  }).join('');
+
+  const folder = S.folders.find(f => f.id === S.folderId);
+  $('#folderName').textContent = folder ? folder.name : '현장 폴더를 먼저 만들어 주세요';
+  $('#btnImport').hidden = !folder;
+  const docs = S.docs.filter(d => d.folderId === S.folderId);
+  $('#docGrid').innerHTML = !folder
+    ? `<div class="empty"><b>현장 폴더가 없습니다</b><br>왼쪽 <b>＋ 새 현장 폴더</b>를 눌러 현장 이름으로 폴더를 만드세요.<br>예: 판교 ○○아파트 1203호</div>`
+    : !docs.length
+      ? `<div class="empty"><b>도면 PDF가 없습니다</b><br>오른쪽 위 <b>＋ PDF 가져오기</b>를 눌러<br>폰에 저장된 도면 PDF를 고르세요.</div>`
+      : docs.map(d => `<div class="card" data-id="${esc(d.id)}" role="button">
+          <div class="th">${d.thumb ? `<img src="${esc(d.thumb)}" alt="">` : ''}</div>
+          <b class="ell">${esc(d.name)}</b><span>${d.pages}쪽${d.inserts.length ? ` · 사진 페이지 ${d.inserts.length}장` : ''}</span>
+          <button class="more" data-dmenu="${esc(d.id)}" aria-label="PDF 메뉴">⋯</button></div>`).join('');
+}
+
+$('#folderList').addEventListener('click', e => {
+  const m = e.target.closest('[data-fmenu]');
+  if (m) { e.stopPropagation(); return folderMenu(m, m.dataset.fmenu); }
+  const it = e.target.closest('.fitem'); if (it) { S.folderId = it.dataset.id; renderHome(); }
+});
+$('#docGrid').addEventListener('click', e => {
+  const m = e.target.closest('[data-dmenu]');
+  if (m) { e.stopPropagation(); return docMenu(m, m.dataset.dmenu); }
+  const c = e.target.closest('.card'); if (c) openDoc(c.dataset.id);
+});
+
+$('#btnNewFolder').addEventListener('click', async () => {
+  const name = prompt('새 현장 폴더 이름', '')?.trim(); if (!name) return;
+  const f = { id: uid(), name, created: Date.now() };
+  await DB.put('folders', f); S.folderId = f.id; renderHome();
+});
+
+function folderMenu(btn, id) {
+  const f = S.folders.find(x => x.id === id);
+  menu(btn, [
+    ['이름 바꾸기', async () => { const n = prompt('폴더 이름', f.name)?.trim(); if (n) { f.name = n; await DB.put('folders', f); renderHome(); } }],
+    ['폴더 삭제', async () => {
+      const docs = S.docs.filter(d => d.folderId === id);
+      if (!confirm(`"${f.name}" 폴더를 지울까요?${docs.length ? `\n안의 PDF ${docs.length}개와 사진도 모두 지워집니다.` : ''}`)) return;
+      for (const d of docs) await deleteDoc(d);
+      await DB.del('folders', id); renderHome();
+    }, true],
+  ]);
+}
+function docMenu(btn, id) {
+  const d = S.docs.find(x => x.id === id);
+  menu(btn, [
+    ['이름 바꾸기', async () => { const n = prompt('PDF 이름', d.name)?.trim(); if (n) { d.name = n; await DB.put('docs', d); renderHome(); } }],
+    ['다른 현장으로 옮기기', async () => {
+      const others = S.folders.filter(f => f.id !== d.folderId); if (!others.length) return toast('옮길 다른 현장 폴더가 없습니다');
+      const pick = prompt('옮길 현장 번호를 입력하세요\n' + others.map((f, i) => `${i + 1}. ${f.name}`).join('\n'), '1');
+      const f = others[parseInt(pick, 10) - 1]; if (!f) return;
+      d.folderId = f.id; await DB.put('docs', d); renderHome();
+    }],
+    ['삭제', async () => { if (confirm(`"${d.name}"을(를) 지울까요?\n끼워 넣은 사진 페이지도 함께 지워집니다.`)) { await deleteDoc(d); renderHome(); } }, true],
+  ]);
+}
+async function deleteDoc(d) {
+  await DB.del('blobs', d.pdfBlobId);
+  for (const ins of d.inserts) for (const p of ins.photos) await DB.del('blobs', p);
+  await DB.del('docs', d.id);
+}
+
+/* ---------- PDF 가져오기 ---------- */
+$('#btnImport').addEventListener('click', () => $('#pdfInput').click());
+$('#pdfInput').addEventListener('change', async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  try {
+    busy('PDF 읽는 중…');
+    navigator.storage?.persist?.();                       // 폰이 저장 공간을 정리할 때 지우지 않도록 요청
+    const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const labels = [];
+    for (let p = 1; p <= pdf.numPages; p++) {             // 페이지마다 가구 번호(FUR-W-01 등) 찾기
+      busy(`가구 번호 찾는 중… ${p}/${pdf.numPages}쪽`);
+      const tc = await (await pdf.getPage(p)).getTextContent();
+      const m = tc.items.map(i => i.str).join(' ').match(FUR_RE);
+      labels.push(m ? m[0] : '');
+    }
+    busy('미리보기 만드는 중…');
+    const thumb = await renderThumb(pdf, 1, 360);
+    const blobId = uid();
+    await DB.put('blobs', new Blob([await file.arrayBuffer()], { type: 'application/pdf' }), blobId);
+    const doc = { id: uid(), folderId: S.folderId, name: file.name.replace(/\.pdf$/i, ''), pdfBlobId: blobId,
+      pages: pdf.numPages, labels, thumb, inserts: [], created: Date.now() };
+    await DB.put('docs', doc);
+    pdf.destroy();
+    busy(''); await renderHome();
+    const found = labels.filter(Boolean).length;
+    toast(`가져왔습니다 · ${doc.pages}쪽${found ? ` · 가구 번호 ${found}개 찾음` : ''}`);
+  } catch (err) {
+    busy(''); alert('PDF를 열지 못했습니다.\n' + err.message);
+  }
+});
+
+async function renderThumb(pdf, p, width) {
+  const page = await pdf.getPage(p), v = page.getViewport({ scale: 1 });
+  const vp = page.getViewport({ scale: width / v.width });
+  const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+  return c.toDataURL('image/jpeg', 0.8);
+}
+
+/* ---------- PDF 보기 ---------- */
+const C = { doc: null, pdf: null, items: [], idx: 0, task: null, url: null, gen: 0 };
+
+function buildItems() {
+  const d = C.doc; C.items = [];
+  for (let p = 1; p <= d.pages; p++) {
+    C.items.push({ t: 'pdf', p });
+    d.inserts.filter(i => i.after === p).sort((a, b) => a.created - b.created)
+      .forEach((ins, k) => C.items.push({ t: 'photo', p, k: k + 1, ins }));
+  }
+}
+const itemLabel = it => it.t === 'pdf' ? `${it.p}쪽` : `${it.p}-${it.k}쪽`;
+const furOf = p => C.doc.labels?.[p - 1] || '';
+
+async function openDoc(id, push = true) {
+  try {
+    busy('PDF 여는 중…');
+    const doc = await DB.get('docs', id); if (!doc) { busy(''); return showHome(); }
+    const blob = await DB.get('blobs', doc.pdfBlobId);
+    C.pdf?.destroy();
+    C.pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+    C.doc = doc; C.idx = 0; C.gen++;
+    buildItems();
+    $('#home').hidden = true; $('#doc').hidden = false;
+    $('#docName').textContent = doc.name;
+    if (push) history.pushState({ doc: id }, '', '#doc');
+    busy('');
+    renderList(); show(0);
+  } catch (err) { busy(''); alert('PDF를 열지 못했습니다.\n' + err.message); }
+}
+function showHome() {
+  $('#doc').hidden = true; $('#home').hidden = false;
+  C.pdf?.destroy(); C.pdf = null; C.doc = null; C.gen++;
+  renderHome();
+}
+$('#btnBack').addEventListener('click', () => history.state?.doc ? history.back() : showHome());
+addEventListener('popstate', e => { if (e.state?.doc) openDoc(e.state.doc, false); else if (!$('#doc').hidden) showHome(); });
+
+function renderList() {
+  $('#pageList').innerHTML = C.items.map((it, i) => it.t === 'pdf'
+    ? `<button class="pitem" data-i="${i}"><div class="m"><canvas data-thumb="${it.p}"></canvas></div><div class="ell"><b>${itemLabel(it)}</b>${furOf(it.p) ? `<span>${esc(furOf(it.p))}</span>` : '<span>도면</span>'}</div></button>`
+    : `<button class="pitem photo" data-i="${i}"><div class="m"><img data-photo="${esc(it.ins.photos[0])}" alt=""></div><div class="ell"><b>${itemLabel(it)} <span class="tag">사진</span></b><span>${fmtDate(it.ins.created).slice(5)}</span></div></button>`).join('');
+  fillThumbs(C.gen);
+}
+async function fillThumbs(gen) {
+  for (const img of document.querySelectorAll('#pageList img[data-photo]')) {
+    const b = await DB.get('blobs', img.dataset.photo); if (gen !== C.gen) return;
+    if (b) { const u = URL.createObjectURL(b); img.onload = () => URL.revokeObjectURL(u); img.src = u; }
+  }
+  for (const cv of document.querySelectorAll('#pageList canvas[data-thumb]')) {
+    if (gen !== C.gen || !C.pdf) return;
+    try {
+      const page = await C.pdf.getPage(+cv.dataset.thumb), v = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: 124 / v.width });
+      cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+      await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+    } catch { /* 문서를 닫으면 중단 */ }
+  }
+}
+$('#pageList').addEventListener('click', e => { const b = e.target.closest('.pitem'); if (b) show(+b.dataset.i); });
+
+async function show(i) {
+  C.idx = Math.max(0, Math.min(C.items.length - 1, i));
+  const it = C.items[C.idx];
+  document.querySelectorAll('#pageList .pitem').forEach(b => b.classList.toggle('sel', +b.dataset.i === C.idx));
+  document.querySelector(`#pageList .pitem[data-i="${C.idx}"]`)?.scrollIntoView({ block: 'nearest' });
+  $('#btnPrev').disabled = C.idx === 0; $('#btnNext').disabled = C.idx === C.items.length - 1;
+  renderActions(it);
+  if (it.t === 'pdf') { $('#photoPage').hidden = true; $('#pageCanvas').hidden = false; await drawPage(it.p); }
+  else { $('#pageCanvas').hidden = true; await drawPhotoPage(it); }
+}
+
+async function drawPage(p) {
+  const st = $('#stage'), cv = $('#pageCanvas');
+  C.task?.cancel();
+  const page = await C.pdf.getPage(p), v = page.getViewport({ scale: 1 });
+  const fit = Math.min((st.clientWidth - 16) / v.width, (st.clientHeight - 16) / v.height);
+  const dpr = Math.min(devicePixelRatio || 1, 2.5);
+  const vp = page.getViewport({ scale: fit * dpr });
+  const off = document.createElement('canvas'); off.width = Math.round(vp.width); off.height = Math.round(vp.height);
+  C.task = page.render({ canvasContext: off.getContext('2d'), viewport: vp });
+  try { await C.task.promise; } catch { return; }          // 다른 페이지로 넘어가면 취소됨
+  if (C.items[C.idx]?.p !== p || C.items[C.idx]?.t !== 'pdf') return;
+  cv.width = off.width; cv.height = off.height;
+  cv.style.width = Math.round(vp.width / dpr) + 'px'; cv.style.height = Math.round(vp.height / dpr) + 'px';
+  cv.getContext('2d').drawImage(off, 0, 0);
+}
+
+async function drawPhotoPage(it) {
+  const st = $('#stage'), box = $('#photoPage');
+  const W = st.clientWidth - 16, H = st.clientHeight - 16, w = Math.min(W, H * 1.414);
+  box.style.width = w + 'px'; box.style.height = (w / 1.414) + 'px';
+  const folder = S.folders.find(f => f.id === C.doc.folderId);
+  const fur = furOf(it.p);
+  $('#photoInfo').innerHTML = `<h3>${esc(fur || C.doc.name)}</h3>
+    <div class="dim">${esc(folder?.name || '')}<br>${fmtDate(it.ins.created)}<br>도면 ${it.p}쪽 뒤 · ${itemLabel(it)}</div>
+    <h4>도면 대비 (mm)</h4><div class="dim">치수는 다음 단계에서 넣습니다</div>
+    <h4>특이사항</h4><div class="dim">–</div>`;
+  const b = await DB.get('blobs', it.ins.photos[0]);
+  if (C.items[C.idx] !== it) return;
+  if (C.url) URL.revokeObjectURL(C.url);
+  C.url = b ? URL.createObjectURL(b) : '';
+  $('#photoImg').src = C.url;
+  box.hidden = false;
+}
+
+function renderActions(it) {
+  const fur = furOf(it.p);
+  $('#actions').innerHTML = it.t === 'pdf'
+    ? `<button class="btn" data-act="add">＋ ${it.p}쪽 뒤에 사진 페이지<small>📷 촬영${fur ? ` · ${esc(fur)}` : ''}</small></button>
+       <button class="btn g" data-act="addFile">🖼 갤러리에서 사진 고르기</button>`
+    : `<button class="btn g" data-act="retake">📷 다시 찍기</button>
+       <button class="btn red" data-act="del">🗑 이 사진 페이지 삭제</button>`;
+}
+let camMode = null;
+$('#actions').addEventListener('click', async e => {
+  const a = e.target.closest('[data-act]')?.dataset.act; if (!a) return;
+  const it = C.items[C.idx];
+  if (a === 'add' || a === 'retake') { camMode = a; $('#camInput').setAttribute('capture', 'environment'); $('#camInput').click(); }
+  if (a === 'addFile') { camMode = 'add'; $('#camInput').removeAttribute('capture'); $('#camInput').click(); }
+  if (a === 'del' && confirm(`${itemLabel(it)} 사진 페이지를 지울까요?`)) {
+    for (const p of it.ins.photos) await DB.del('blobs', p);
+    C.doc.inserts = C.doc.inserts.filter(x => x.id !== it.ins.id);
+    await DB.put('docs', C.doc);
+    buildItems(); renderList(); show(C.idx - 1);
+    toast('사진 페이지를 지웠습니다');
+  }
+});
+
+$('#camInput').addEventListener('change', async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file || !C.doc) return;
+  try {
+    busy('사진 넣는 중…');
+    const blob = await shrinkPhoto(file);
+    const pid = uid(); await DB.put('blobs', blob, pid);
+    const it = C.items[C.idx];
+    let target;
+    if (camMode === 'retake' && it.t === 'photo') {
+      await DB.del('blobs', it.ins.photos[0]); it.ins.photos[0] = pid; target = it.ins.id;
+    } else {
+      const ins = { id: uid(), after: it.p, photos: [pid], created: Date.now() };
+      C.doc.inserts.push(ins); target = ins.id;
+    }
+    await DB.put('docs', C.doc);
+    buildItems(); renderList();
+    busy('');
+    show(C.items.findIndex(x => x.t === 'photo' && x.ins.id === target));
+    toast(camMode === 'retake' ? '사진을 바꿨습니다' : `${it.p}쪽 뒤에 사진 페이지를 넣었습니다`);
+  } catch (err) { busy(''); alert('사진을 넣지 못했습니다.\n' + err.message); }
+});
+
+// 폰 사진(수 MB)을 긴 변 2400px로 줄여서 저장 공간 절약. 방향(세로/가로)은 사진 정보대로 맞춤
+async function shrinkPhoto(file, max = 2400) {
+  let src;
+  try { src = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch { src = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = URL.createObjectURL(file); }); }
+  const w0 = src.width, h0 = src.height, k = Math.min(1, max / Math.max(w0, h0));
+  const c = document.createElement('canvas'); c.width = Math.round(w0 * k); c.height = Math.round(h0 * k);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  return await new Promise(res => c.toBlob(res, 'image/jpeg', 0.86));
+}
+
+/* 넘기기: 버튼, 화면 밀기, 키보드 화살표 */
+$('#btnPrev').addEventListener('click', () => show(C.idx - 1));
+$('#btnNext').addEventListener('click', () => show(C.idx + 1));
+let sx = null, sy = null;
+$('#stage').addEventListener('pointerdown', e => { sx = e.clientX; sy = e.clientY; });
+$('#stage').addEventListener('pointerup', e => {
+  if (sx == null) return; const dx = e.clientX - sx, dy = e.clientY - sy; sx = null;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) show(C.idx + (dx < 0 ? 1 : -1));
+});
+addEventListener('keydown', e => {
+  if ($('#doc').hidden) return;
+  if (e.key === 'ArrowRight' || e.key === 'PageDown') show(C.idx + 1);
+  if (e.key === 'ArrowLeft' || e.key === 'PageUp') show(C.idx - 1);
+});
+let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (C.doc) show(C.idx); }, 200); });
+
+$('#btnRotateOk').addEventListener('click', () => document.body.classList.add('portrait-ok'));
+
+/* ---------- 시작 ---------- */
+(async () => {
+  try { await DB.open(); }
+  catch (err) { alert('폰 저장 공간을 열지 못했습니다.\n' + err.message); return; }
+  await renderHome();
+  history.replaceState({}, '', location.pathname);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
+}
