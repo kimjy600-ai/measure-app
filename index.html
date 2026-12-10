@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111418">
+<title>레이저·음성 시험</title>
+<style>
+  :root { --bg:#111418; --panel:#1b2027; --line:#2c333d; --fg:#eef1f4; --dim:#8a95a3; --ok:#3ecf8e; --warn:#ffb020; --err:#ff5d5d; --acc:#4da3ff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--bg); color:var(--fg); font-family:system-ui,-apple-system,"Noto Sans KR","Malgun Gothic",sans-serif; }
+  main { max-width:720px; margin:0 auto; padding:16px 16px calc(24px + env(safe-area-inset-bottom)); }
+  h1 { font-size:18px; margin:4px 0 12px; font-weight:600; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  button { font:inherit; font-size:17px; border:0; border-radius:12px; padding:14px 18px; background:var(--panel); color:var(--fg); border:1px solid var(--line); cursor:pointer; }
+  button.primary { background:var(--acc); color:#fff; border-color:transparent; font-weight:600; flex:1; min-height:56px; }
+  button:disabled { opacity:.45; cursor:default; }
+  .status { display:flex; align-items:center; gap:8px; margin:12px 0; font-size:15px; color:var(--dim); }
+  .dot { width:12px; height:12px; border-radius:50%; background:#555; flex:none; }
+  .dot.ok { background:var(--ok); box-shadow:0 0 8px var(--ok); }
+  .dot.busy { background:var(--warn); }
+  .dot.err { background:var(--err); }
+  .big { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:20px 16px; text-align:center; margin:12px 0; }
+  .big .val { font-size:clamp(56px, 18vw, 112px); font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:-1px; line-height:1.05; }
+  .big .unit { font-size:.35em; color:var(--dim); margin-left:6px; font-weight:500; }
+  .big .sub { color:var(--dim); font-size:14px; margin-top:6px; min-height:1.2em; }
+  .big.flash { animation:flash .6s ease-out; }
+  @keyframes flash { from { background:#1f4d36; } to { background:var(--panel); } }
+  h2 { font-size:14px; color:var(--dim); font-weight:600; margin:20px 0 8px; display:flex; justify-content:space-between; align-items:center; }
+  h2 button { font-size:13px; padding:6px 10px; border-radius:8px; }
+  ol#hist { list-style:none; margin:0; padding:0; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  ol#hist li { display:flex; justify-content:space-between; padding:10px 14px; border-top:1px solid var(--line); font-variant-numeric:tabular-nums; }
+  ol#hist li:first-child { border-top:0; }
+  ol#hist li .n { color:var(--dim); width:3em; }
+  ol#hist li .v { font-weight:600; font-size:18px; flex:1; }
+  ol#hist li .t { color:var(--dim); font-size:13px; }
+  ol#hist:empty::before { content:"아직 측정값이 없습니다"; display:block; padding:14px; color:var(--dim); }
+  pre#log { background:#0b0d10; border:1px solid var(--line); border-radius:12px; padding:10px; font-size:12px; line-height:1.45; max-height:260px; overflow:auto; white-space:pre-wrap; word-break:break-all; margin:0; color:#b9c3cf; }
+  .warnbox { background:#3a2a0b; border:1px solid #6b4d12; color:#ffd58a; border-radius:12px; padding:12px 14px; font-size:14px; line-height:1.5; margin:12px 0; }
+  details { margin-top:16px; color:var(--dim); font-size:14px; line-height:1.6; }
+  details summary { cursor:pointer; }
+  label.chk { display:flex; align-items:center; gap:6px; color:var(--dim); font-size:14px; }
+  input[type=text] { font:inherit; font-size:14px; background:#0b0d10; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; flex:1; min-width:0; font-family:ui-monospace,monospace; }
+</style>
+</head>
+<body>
+<main>
+  <h1>보쉬 레이저 · 음성 입력 시험</h1>
+
+  <div id="unsupported" class="warnbox" hidden></div>
+
+  <div class="row">
+    <button id="btnConnect" class="primary">레이저 연결</button>
+    <button id="btnDisconnect" disabled>연결 끊기</button>
+  </div>
+
+  <div class="status"><span id="dot" class="dot"></span><span id="statusText">연결 안 됨</span></div>
+
+  <div id="bigBox" class="big">
+    <div class="val"><span id="bigVal">–</span><span class="unit">mm</span></div>
+    <div class="sub" id="bigSub">측정기에서 측정 버튼을 누르면 값이 여기에 표시됩니다</div>
+  </div>
+
+  <div class="row">
+    <label class="chk"><input type="checkbox" id="optBeep" checked> 수신 시 소리·진동</label>
+    <label class="chk"><input type="checkbox" id="optWake" checked> 화면 꺼짐 방지</label>
+  </div>
+
+  <h2>음성 시험</h2>
+  <div class="big" id="voiceBox" style="padding:16px">
+    <button id="btnMic" class="primary" style="width:100%">🎤 누르고 숫자 말하기</button>
+    <div class="val" style="font-size:clamp(44px,14vw,88px);margin-top:12px"><span id="voiceVal">–</span><span class="unit">mm</span></div>
+    <div class="sub" id="voiceSub">예: "천백칠십이" 또는 "일일칠이" → 1172</div>
+  </div>
+  <div class="row"><label class="chk"><input type="checkbox" id="optLocal"> 폰 안에서만 인식 (인터넷 없이)</label></div>
+
+  <h2>측정 기록 <span class="row"><button id="btnCopy">복사</button><button id="btnClear">지우기</button></span></h2>
+  <ol id="hist"></ol>
+
+  <h2>수신 로그 (원본 패킷) <button id="btnLogClear">지우기</button></h2>
+  <pre id="log"></pre>
+
+  <details>
+    <summary>측정기 없이 파서 시험하기</summary>
+    <p>16진수 패킷을 넣고 [해석]을 누르면 실제 수신과 같은 경로로 처리됩니다. 예시 값은 1.2345 m(1235 mm)입니다.</p>
+    <div class="row">
+      <input type="text" id="simHex" value="c0 55 10 06 00 00 00 19 04 9e 3f 00 00 00 00 00 00 00 00 00">
+      <button id="btnSim">해석</button>
+    </div>
+  </details>
+
+  <details>
+    <summary>연결이 안 될 때</summary>
+    <ul>
+      <li>측정기의 블루투스 버튼을 눌러 블루투스 표시가 켜져 있어야 합니다.</li>
+      <li>폰의 보쉬 MeasureOn 앱이 측정기에 연결돼 있으면 이 페이지는 연결할 수 없습니다. 앱을 완전히 종료하세요(측정기는 한 번에 한 기기와만 연결됩니다).</li>
+      <li>안드로이드: 블루투스와 위치(또는 '근처 기기') 권한이 켜져 있어야 크롬이 기기를 찾습니다.</li>
+      <li>페이지 주소가 <b>https://</b> 또는 <b>localhost</b>여야 합니다. 그 외 주소에서는 크롬이 블루투스를 막습니다.</li>
+      <li>연결은 됐는데 값이 안 들어오면, 아래 로그에 찍히는 패킷을 캡처해서 보내 주세요. 기종·펌웨어별 차이를 그걸로 맞춥니다.</li>
+    </ul>
+  </details>
+</main>
+
+<script>
+/* =========================================================================
+ * GLM 레이저 모듈 (2단계 현장 화면에서 그대로 재사용할 부분)
+ *
+ * 프로토콜 근거: github.com/ketan/bosch-glm50c-rangefinder (GLM 50-27 CG 실기 확인),
+ *               github.com/lz1asl/CaveSurvey issue #150
+ *  - 서비스        02a6c0d0-0451-4000-b000-fb3210111989
+ *  - 특성(indicate/write) 02a6c0d1-0451-4000-b000-fb3210111989
+ *  - 구독 후 C0 55 02 01 00 1A 를 쓰면, 측정할 때마다 측정값 패킷을 보냄
+ *  - 측정값 패킷: C0 55 10 06 ... , 바이트 7~10 = float32 리틀엔디언, 단위 m
+ * ========================================================================= */
+class GlmLaser extends EventTarget {
+  static SERVICE = '02a6c0d0-0451-4000-b000-fb3210111989';
+  static CHAR    = '02a6c0d1-0451-4000-b000-fb3210111989';
+  static CMD_AUTOSYNC = new Uint8Array([0xC0, 0x55, 0x02, 0x01, 0x00, 0x1A]);
+
+  device = null; char = null; manualClose = false; lastPacketKey = ''; lastPacketAt = 0;
+
+  static get supported() { return !!(navigator.bluetooth && navigator.bluetooth.requestDevice); }
+
+  async connect() {
+    this.manualClose = false;
+    this._status('busy', '기기 선택 중…');
+    this.device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [GlmLaser.SERVICE] }, { namePrefix: 'GLM' }, { namePrefix: 'Bosch' }],
+      optionalServices: [GlmLaser.SERVICE],
+    });
+    this.device.addEventListener('gattserverdisconnected', () => this._onDisconnected());
+    await this._setup();
+  }
+
+  async _setup() {
+    this._status('busy', `${this.device.name || '측정기'}에 연결 중…`);
+    const server = await this.device.gatt.connect();
+    const svc = await server.getPrimaryService(GlmLaser.SERVICE);
+    this.char = await svc.getCharacteristic(GlmLaser.CHAR);
+    this.char.addEventListener('characteristicvaluechanged', e => this._onData(e.target.value));
+    await this.char.startNotifications();
+    await new Promise(r => setTimeout(r, 300));
+    await this._write(GlmLaser.CMD_AUTOSYNC);
+    this._status('ok', `${this.device.name || '측정기'} 연결됨 · 측정 버튼을 누르세요`);
+  }
+
+  async _write(bytes) {
+    this._log('→ 송신', bytes);
+    if (this.char.writeValueWithResponse) await this.char.writeValueWithResponse(bytes);
+    else await this.char.writeValue(bytes);
+  }
+
+  _onData(dv) {
+    const b = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+    this._log('← 수신', b);
+    if (b.length >= 11 && b[0] === 0xC0 && b[1] === 0x55 && b[2] === 0x10 && b[3] === 0x06) {
+      const m = new DataView(b.buffer, b.byteOffset + 7, 4).getFloat32(0, true);
+      if (!Number.isFinite(m) || m <= 0) return;
+      // 같은 패킷이 짧은 간격으로 두 번 오는 경우 방지
+      const key = Array.from(b.slice(0, 11)).join(',');
+      const now = Date.now();
+      if (key === this.lastPacketKey && now - this.lastPacketAt < 400) return;
+      this.lastPacketKey = key; this.lastPacketAt = now;
+      this.dispatchEvent(new CustomEvent('measurement', { detail: { mm: Math.round(m * 1000), meters: m, raw: b } }));
+    }
+  }
+
+  async _onDisconnected() {
+    this.char = null;
+    if (this.manualClose) { this._status('', '연결 안 됨'); return; }
+    // 측정기가 절전으로 들어가거나 잠깐 끊기면 자동으로 재연결 시도
+    for (let i = 1; i <= 5 && !this.manualClose; i++) {
+      this._status('busy', `연결이 끊겨 다시 연결 중… (${i}/5)`);
+      await new Promise(r => setTimeout(r, 1500 * i));
+      try { await this._setup(); return; } catch (e) { this._log('재연결 실패: ' + e.message); }
+    }
+    if (!this.manualClose) this._status('err', '연결이 끊겼습니다. 측정기 블루투스를 켜고 [레이저 연결]을 다시 누르세요');
+  }
+
+  disconnect() {
+    this.manualClose = true;
+    if (this.device?.gatt?.connected) this.device.gatt.disconnect();
+    else this._status('', '연결 안 됨');
+  }
+
+  // 시험용: 실제 수신과 같은 경로로 패킷 처리
+  simulate(bytes) { this._onData(new DataView(bytes.buffer)); }
+
+  _status(kind, text) { this.dispatchEvent(new CustomEvent('status', { detail: { kind, text } })); }
+  _log(label, bytes) { this.dispatchEvent(new CustomEvent('log', { detail: { label, bytes } })); }
+}
+
+/* =========================================================================
+ * 시험 화면
+ * ========================================================================= */
+const $ = id => document.getElementById(id);
+const laser = new GlmLaser();
+const history = [];
+let wakeLock = null;
+
+const hex = b => b ? Array.from(b, x => x.toString(16).padStart(2, '0')).join(' ') : '';
+const time = () => new Date().toLocaleTimeString('ko-KR', { hour12: false });
+
+function log(line) {
+  const el = $('log');
+  el.textContent = `${time()}  ${line}\n` + el.textContent;
+  if (el.textContent.length > 20000) el.textContent = el.textContent.slice(0, 20000);
+}
+
+if (!GlmLaser.supported) {
+  const box = $('unsupported');
+  box.hidden = false;
+  box.innerHTML = !window.isSecureContext
+    ? '이 주소에서는 블루투스를 쓸 수 없습니다. 페이지를 <b>https://</b> 주소나 <b>localhost</b>로 열어 주세요.'
+    : '이 브라우저는 Web Bluetooth를 지원하지 않습니다. 안드로이드/PC의 <b>크롬</b> 또는 <b>엣지</b>로 열어 주세요. (아이폰은 지원 안 됨)';
+  $('btnConnect').disabled = true;
+}
+
+laser.addEventListener('status', e => {
+  const { kind, text } = e.detail;
+  $('dot').className = 'dot ' + kind;
+  $('statusText').textContent = text;
+  const connected = kind === 'ok' || kind === 'busy';
+  $('btnConnect').disabled = !GlmLaser.supported || connected;
+  $('btnDisconnect').disabled = !connected;
+  if (kind === 'ok') requestWake();
+});
+
+laser.addEventListener('log', e => log(e.detail.bytes ? `${e.detail.label}  ${hex(e.detail.bytes)}` : e.detail.label));
+
+laser.addEventListener('measurement', e => {
+  const { mm, meters } = e.detail;
+  history.unshift({ mm, t: time() });
+  $('bigVal').textContent = mm.toLocaleString('ko-KR');
+  $('bigSub').textContent = `${time()} 수신 · 원값 ${meters.toFixed(4)} m`;
+  const box = $('bigBox'); box.classList.remove('flash'); void box.offsetWidth; box.classList.add('flash');
+  renderHistory();
+  if ($('optBeep').checked) feedback();
+});
+
+function renderHistory() {
+  $('hist').innerHTML = history.map((h, i) =>
+    `<li><span class="n">${history.length - i}</span><span class="v">${h.mm.toLocaleString('ko-KR')} mm</span><span class="t">${h.t}</span></li>`
+  ).join('');
+}
+
+let audio;
+function feedback() {
+  try {
+    audio ??= new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 1760; g.gain.value = 0.15;
+    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.08);
+  } catch {}
+  navigator.vibrate?.(60);
+}
+
+async function requestWake() {
+  if (!$('optWake').checked || !('wakeLock' in navigator) || wakeLock) return;
+  try { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => wakeLock = null); } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && laser.char) requestWake(); });
+$('optWake').addEventListener('change', e => { if (!e.target.checked) wakeLock?.release(); else if (laser.char) requestWake(); });
+
+$('btnConnect').addEventListener('click', async () => {
+  try { await laser.connect(); }
+  catch (e) {
+    if (e.name === 'NotFoundError') { $('dot').className = 'dot'; $('statusText').textContent = '기기 선택이 취소되었습니다'; }
+    else { $('dot').className = 'dot err'; $('statusText').textContent = '연결 실패: ' + e.message; log('오류: ' + e.name + ' ' + e.message); }
+    $('btnConnect').disabled = false;
+  }
+});
+$('btnDisconnect').addEventListener('click', () => laser.disconnect());
+
+$('btnClear').addEventListener('click', () => { history.length = 0; renderHistory(); $('bigVal').textContent = '–'; });
+$('btnLogClear').addEventListener('click', () => $('log').textContent = '');
+$('btnCopy').addEventListener('click', async () => {
+  const text = history.slice().reverse().map(h => h.mm).join('\n');
+  try { await navigator.clipboard.writeText(text); $('btnCopy').textContent = '복사됨'; setTimeout(() => $('btnCopy').textContent = '복사', 1200); } catch {}
+});
+
+$('btnSim').addEventListener('click', () => {
+  const parts = $('simHex').value.trim().split(/[\s,]+/).filter(Boolean);
+  const bytes = new Uint8Array(parts.map(p => parseInt(p, 16)));
+  if (bytes.some(Number.isNaN)) { log('시험 패킷 형식 오류'); return; }
+  laser.simulate(bytes);
+});
+
+renderHistory();
+
+/* ===== 음성 시험 ===== */
+// 한국어 숫자 말 → mm 숫자. "천백칠십이", "일일칠이", "1,172", "1172 밀리" 모두 처리
+function koreanToNumber(text) {
+  const t = text.replace(/[,\s]|밀리미터|밀리|미리|mm/gi, '');
+  const d = t.match(/\d+/g);
+  if (d && !/[천백십만]/.test(t)) return parseInt(d.join(''), 10);
+  const D = { 공:0, 영:0, 빵:0, 일:1, 하나:1, 이:2, 둘:2, 삼:3, 셋:3, 사:4, 넷:4, 오:5, 육:6, 륙:6, 칠:7, 팔:8, 구:9 };
+  const U = { 십:10, 백:100, 천:1000 };
+  const tokens = t.match(/\d+|하나|둘|셋|넷|[공영빵일이삼사오육륙칠팔구십백천만]/g);
+  if (!tokens) return null;
+  if (!tokens.some(k => U[k] || k === '만')) {          // "일일칠이" 처럼 한 자리씩 부른 경우
+    const s = tokens.map(k => /\d/.test(k) ? k : D[k]).join('');
+    return s ? parseInt(s, 10) : null;
+  }
+  let total = 0, part = 0, cur = null;
+  for (const k of tokens) {
+    if (/\d/.test(k)) cur = parseInt(k, 10);
+    else if (k in D) cur = D[k];
+    else if (U[k]) { part += (cur ?? 1) * U[k]; cur = null; }
+    else if (k === '만') { total += (part + (cur ?? 0) || 1) * 10000; part = 0; cur = null; }
+  }
+  return total + part + (cur ?? 0);
+}
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false;
+if (!SR) {
+  $('btnMic').disabled = true;
+  $('voiceSub').textContent = '이 브라우저는 음성 인식을 지원하지 않습니다 (안드로이드 크롬에서 열어 주세요)';
+}
+$('btnMic').addEventListener('click', () => {
+  if (!SR) return;
+  if (listening) { rec?.stop(); return; }
+  rec = new SR();
+  rec.lang = 'ko-KR'; rec.interimResults = true; rec.maxAlternatives = 3; rec.continuous = false;
+  if ($('optLocal').checked) rec.processLocally = true;
+  rec.onstart = () => { listening = true; $('btnMic').textContent = '듣는 중… (다시 누르면 멈춤)'; $('voiceSub').textContent = '말씀하세요'; };
+  rec.onresult = e => {
+    const r = e.results[e.results.length - 1];
+    const alts = Array.from(r, a => a.transcript);
+    let n = null;
+    for (const a of alts) { n = koreanToNumber(a); if (n != null && !Number.isNaN(n)) break; }
+    $('voiceSub').textContent = `들린 말: "${alts[0]}"${r.isFinal ? '' : ' …'}`;
+    if (r.isFinal) {
+      if (n != null && !Number.isNaN(n) && n > 0) {
+        $('voiceVal').textContent = n.toLocaleString('ko-KR');
+        history.unshift({ mm: n, t: time() + ' 🎤' }); renderHistory();
+        if ($('optBeep').checked) feedback();
+      } else $('voiceVal').textContent = '?';
+      log(`음성  "${alts.join('" / "')}" → ${n ?? '숫자 못 찾음'}`);
+    }
+  };
+  rec.onerror = e => {
+    const msg = { 'not-allowed': '마이크 권한이 막혀 있습니다. 주소창 왼쪽 아이콘 → 권한에서 마이크를 허용하세요',
+      'network': '인터넷이 없어서 인식하지 못했습니다 → 아래 "폰 안에서만 인식"을 켜고 다시 해 보세요',
+      'language-not-supported': '폰에 한국어 음성 데이터가 없습니다 (인터넷 없이 쓰려면 설치 필요)',
+      'no-speech': '말소리를 듣지 못했습니다. 다시 눌러 주세요' }[e.error] || ('오류: ' + e.error);
+    $('voiceSub').textContent = msg; log('음성 오류: ' + e.error);
+  };
+  rec.onend = () => { listening = false; $('btnMic').textContent = '🎤 누르고 숫자 말하기'; };
+  try { rec.start(); } catch (err) { $('voiceSub').textContent = '시작 실패: ' + err.message; }
+});
+</script>
+</body>
+</html>
