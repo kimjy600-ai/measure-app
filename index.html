@@ -396,7 +396,8 @@ let kbTimer;
 $('kbVoice').addEventListener('input', e => {
   clearTimeout(kbTimer);
   kbTimer = setTimeout(() => {
-    const txt = e.target.value.trim(); if (!txt) return;
+    const txt = e.target.value.replace(/[.,!?。·\s]+$/,'').replace(/^[.,!?。·\s]+/,'').trim();
+    if (!txt) { e.target.value = ''; return; }   // 키보드가 붙인 마침표만 있으면 무시
     const n = koreanToNumber(txt);
     if (n != null && !Number.isNaN(n) && n > 0) {
       $('kbSub').textContent = `"${txt}" → ${n.toLocaleString('ko-KR')} mm`;
