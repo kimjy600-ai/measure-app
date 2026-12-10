@@ -91,3 +91,18 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
   body.portrait-ok .side,body.portrait-ok .panel{width:auto;max-height:45vh;border:0;border-top:1px solid var(--line)}
   body.portrait-ok .side{order:2}
 }
+
+/* 디테일 사진 페이지: 장수에 맞춰 1칸 / 2칸 / 4칸 */
+.a3.det{flex-direction:column;gap:1.2%}
+.dhead{display:flex;justify-content:space-between;align-items:baseline;font-size:clamp(9px,1.4vw,13px)}
+.dhead span{color:var(--dim)}
+.dgrid{flex:1;display:grid;gap:1.6%;min-height:0}
+.dtile{display:flex;flex-direction:column;min-height:0;position:relative}
+.dtile .im{flex:1;min-height:0;background:#2a2d31;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.dtile img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+.dtile .cap{font-size:clamp(9px,1.3vw,12px);padding-top:3px;display:flex;gap:5px;align-items:center}
+.dtile .num{width:1.6em;height:1.6em;border-radius:50%;background:var(--red);color:#fff;font-weight:800;display:inline-flex;align-items:center;justify-content:center;font-size:.85em}
+.dtile .x{position:absolute;top:6px;right:6px;width:34px;height:34px;border-radius:17px;background:rgba(0,0,0,.55);color:#fff;font-size:15px}
+.tag.blue{background:var(--acc)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.row2 .btn{min-height:46px;padding:10px 6px;font-size:14px}

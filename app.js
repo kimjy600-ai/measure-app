@@ -1,5 +1,5 @@
 'use strict';
-/* 실측 노트 v0.1 — 1단계: 현장 폴더 → PDF 가져오기 → 페이지 보기 → 도면 뒤에 사진 페이지 끼우기
+/* 실측 노트 v0.2 — 1단계: 현장 폴더 → PDF 가져오기 → 페이지 보기 → 도면 뒤에 사진 페이지 끼우기
  * 모든 데이터(PDF, 사진)는 폰 안(IndexedDB)에만 저장됩니다. */
 {
 const $ = s => document.querySelector(s);
@@ -77,7 +77,7 @@ async function renderHome() {
       ? `<div class="empty"><b>도면 PDF가 없습니다</b><br>오른쪽 위 <b>＋ PDF 가져오기</b>를 눌러<br>폰에 저장된 도면 PDF를 고르세요.</div>`
       : docs.map(d => `<div class="card" data-id="${esc(d.id)}" role="button">
           <div class="th">${d.thumb ? `<img src="${esc(d.thumb)}" alt="">` : ''}</div>
-          <b class="ell">${esc(d.name)}</b><span>${d.pages}쪽${d.inserts.length ? ` · 사진 페이지 ${d.inserts.length}장` : ''}</span>
+          <b class="ell">${esc(d.name)}</b><span>${d.pages}쪽${d.inserts.length ? ` · 사진 ${d.inserts.length}장` : ''}${d.inserts.some(i => i.details?.length) ? ` · 디테일 ${d.inserts.reduce((a, i) => a + (i.details?.length || 0), 0)}장` : ''}</span>
           <button class="more" data-dmenu="${esc(d.id)}" aria-label="PDF 메뉴">⋯</button></div>`).join('');
 }
 
@@ -125,7 +125,7 @@ function docMenu(btn, id) {
 }
 async function deleteDoc(d) {
   await DB.del('blobs', d.pdfBlobId);
-  for (const ins of d.inserts) for (const p of ins.photos) await DB.del('blobs', p);
+  for (const ins of d.inserts) for (const p of [...ins.photos, ...(ins.details || [])]) await DB.del('blobs', p);
   await DB.del('docs', d.id);
 }
 
@@ -176,11 +176,17 @@ function buildItems() {
   const d = C.doc; C.items = [];
   for (let p = 1; p <= d.pages; p++) {
     C.items.push({ t: 'pdf', p });
-    d.inserts.filter(i => i.after === p).sort((a, b) => a.created - b.created)
-      .forEach((ins, k) => C.items.push({ t: 'photo', p, k: k + 1, ins }));
+    let n = 0;   // 도면 p쪽 뒤에 붙는 페이지 번호: p-1, p-2 …
+    d.inserts.filter(i => i.after === p).sort((a, b) => a.created - b.created).forEach(ins => {
+      ins.details ||= [];
+      C.items.push({ t: 'photo', p, n: ++n, ins });
+      // 디테일 사진: 4장씩 한 페이지 (1장 크게 / 2장 반씩 / 3~4장 4칸), 5장부터 다음 페이지
+      for (let c = 0; c * 4 < ins.details.length; c++)
+        C.items.push({ t: 'detail', p, n: ++n, ins, chunk: c, ids: ins.details.slice(c * 4, c * 4 + 4) });
+    });
   }
 }
-const itemLabel = it => it.t === 'pdf' ? `${it.p}쪽` : `${it.p}-${it.k}쪽`;
+const itemLabel = it => it.t === 'pdf' ? `${it.p}쪽` : `${it.p}-${it.n}쪽`;
 const furOf = p => C.doc.labels?.[p - 1] || '';
 
 async function openDoc(id, push = true) {
@@ -210,7 +216,9 @@ addEventListener('popstate', e => { if (e.state?.doc) openDoc(e.state.doc, false
 function renderList() {
   $('#pageList').innerHTML = C.items.map((it, i) => it.t === 'pdf'
     ? `<button class="pitem" data-i="${i}"><div class="m"><canvas data-thumb="${it.p}"></canvas></div><div class="ell"><b>${itemLabel(it)}</b>${furOf(it.p) ? `<span>${esc(furOf(it.p))}</span>` : '<span>도면</span>'}</div></button>`
-    : `<button class="pitem photo" data-i="${i}"><div class="m"><img data-photo="${esc(it.ins.photos[0])}" alt=""></div><div class="ell"><b>${itemLabel(it)} <span class="tag">사진</span></b><span>${fmtDate(it.ins.created).slice(5)}</span></div></button>`).join('');
+    : it.t === 'photo'
+      ? `<button class="pitem photo" data-i="${i}"><div class="m"><img data-photo="${esc(it.ins.photos[0])}" alt=""></div><div class="ell"><b>${itemLabel(it)} <span class="tag">사진</span></b><span>${fmtDate(it.ins.created).slice(5)}</span></div></button>`
+      : `<button class="pitem photo" data-i="${i}"><div class="m"><img data-photo="${esc(it.ids[0])}" alt=""></div><div class="ell"><b>${itemLabel(it)} <span class="tag blue">디테일</span></b><span>${it.ids.length}장</span></div></button>`).join('');
   fillThumbs(C.gen);
 }
 async function fillThumbs(gen) {
@@ -237,8 +245,10 @@ async function show(i) {
   document.querySelector(`#pageList .pitem[data-i="${C.idx}"]`)?.scrollIntoView({ block: 'nearest' });
   $('#btnPrev').disabled = C.idx === 0; $('#btnNext').disabled = C.idx === C.items.length - 1;
   renderActions(it);
-  if (it.t === 'pdf') { $('#photoPage').hidden = true; $('#pageCanvas').hidden = false; await drawPage(it.p); }
-  else { $('#pageCanvas').hidden = true; await drawPhotoPage(it); }
+  $('#pageCanvas').hidden = it.t !== 'pdf'; $('#photoPage').hidden = true; $('#detailPage').hidden = true;
+  if (it.t === 'pdf') await drawPage(it.p);
+  else if (it.t === 'photo') await drawPhotoPage(it);
+  else await drawDetailPage(it);
 }
 
 async function drawPage(p) {
@@ -258,9 +268,7 @@ async function drawPage(p) {
 }
 
 async function drawPhotoPage(it) {
-  const st = $('#stage'), box = $('#photoPage');
-  const W = st.clientWidth - 16, H = st.clientHeight - 16, w = Math.min(W, H * 1.414);
-  box.style.width = w + 'px'; box.style.height = (w / 1.414) + 'px';
+  const box = $('#photoPage'); fitA3(box);
   const folder = S.folders.find(f => f.id === C.doc.folderId);
   const fur = furOf(it.p);
   $('#photoInfo').innerHTML = `<h3>${esc(fur || C.doc.name)}</h3>
@@ -275,22 +283,59 @@ async function drawPhotoPage(it) {
   box.hidden = false;
 }
 
+function fitA3(box) {
+  const st = $('#stage'), W = st.clientWidth - 16, H = st.clientHeight - 16, w = Math.min(W, H * 1.414);
+  box.style.width = w + 'px'; box.style.height = (w / 1.414) + 'px';
+}
+async function drawDetailPage(it) {
+  const box = $('#detailPage'); fitA3(box);
+  $('#detTitle').textContent = `${furOf(it.p) || C.doc.name} · 디테일`;
+  $('#detNo').textContent = itemLabel(it);
+  const n = it.ids.length, cols = n === 1 ? 1 : 2, rows = n <= 2 ? 1 : 2;
+  const g = $('#detGrid');
+  g.style.gridTemplateColumns = `repeat(${cols},minmax(0,1fr))`; g.style.gridTemplateRows = `repeat(${rows},minmax(0,1fr))`;
+  (C.durls || []).forEach(u => URL.revokeObjectURL(u)); C.durls = [];
+  g.innerHTML = it.ids.map((id, j) => `<div class="dtile"><div class="im"><img data-d="${j}" alt=""></div>
+    <div class="cap"><span class="num">${it.chunk * 4 + j + 1}</span>디테일 ${it.chunk * 4 + j + 1}</div>
+    <button class="x" data-dx="${esc(id)}" aria-label="이 디테일 사진 삭제">✕</button></div>`).join('');
+  for (let j = 0; j < n; j++) {
+    const b = await DB.get('blobs', it.ids[j]); if (C.items[C.idx] !== it) return;
+    if (b) { const u = URL.createObjectURL(b); C.durls.push(u); g.querySelector(`img[data-d="${j}"]`).src = u; }
+  }
+  box.hidden = false;
+}
+$('#detGrid').addEventListener('click', async e => {
+  const x = e.target.closest('[data-dx]'); if (!x) return;
+  const it = C.items[C.idx]; if (!confirm('이 디테일 사진을 지울까요?')) return;
+  it.ins.details = it.ins.details.filter(id => id !== x.dataset.dx);
+  await DB.del('blobs', x.dataset.dx); await DB.put('docs', C.doc);
+  buildItems(); renderList();
+  const same = C.items.filter(y => y.t === 'detail' && y.ins.id === it.ins.id);
+  show(C.items.indexOf(same[Math.min(it.chunk, same.length - 1)] ?? C.items.find(y => y.t === 'photo' && y.ins.id === it.ins.id)));
+  toast('디테일 사진을 지웠습니다');
+});
+
 function renderActions(it) {
   const fur = furOf(it.p);
   $('#actions').innerHTML = it.t === 'pdf'
     ? `<button class="btn" data-act="add">＋ ${it.p}쪽 뒤에 사진 페이지<small>📷 촬영${fur ? ` · ${esc(fur)}` : ''}</small></button>
        <button class="btn g" data-act="addFile">🖼 갤러리에서 사진 고르기</button>`
-    : `<button class="btn g" data-act="retake">📷 다시 찍기</button>
-       <button class="btn red" data-act="del">🗑 이 사진 페이지 삭제</button>`;
+    : it.t === 'photo'
+      ? `<button class="btn" data-act="detail">📷 디테일 사진 추가<small>지금 ${it.ins.details.length}장 · 찍는 대로 자동 배치</small></button>
+         <div class="row2"><button class="btn g" data-act="retake">📷 다시 찍기</button><button class="btn red" data-act="del">🗑 삭제</button></div>`
+      : `<button class="btn" data-act="detail">📷 디테일 한 장 더<small>지금 ${it.ins.details.length}장</small></button>
+         <button class="btn g" data-act="detailFile">🖼 갤러리에서 여러 장 고르기</button>`;
 }
 let camMode = null;
 $('#actions').addEventListener('click', async e => {
   const a = e.target.closest('[data-act]')?.dataset.act; if (!a) return;
   const it = C.items[C.idx];
-  if (a === 'add' || a === 'retake') { camMode = a; $('#camInput').setAttribute('capture', 'environment'); $('#camInput').click(); }
-  if (a === 'addFile') { camMode = 'add'; $('#camInput').removeAttribute('capture'); $('#camInput').click(); }
-  if (a === 'del' && confirm(`${itemLabel(it)} 사진 페이지를 지울까요?`)) {
-    for (const p of it.ins.photos) await DB.del('blobs', p);
+  const cam = $('#camInput');
+  if (a === 'add' || a === 'retake' || a === 'detail') { camMode = a; cam.setAttribute('capture', 'environment'); cam.multiple = false; cam.click(); }
+  if (a === 'addFile') { camMode = 'add'; cam.removeAttribute('capture'); cam.multiple = false; cam.click(); }
+  if (a === 'detailFile') { camMode = 'detail'; cam.removeAttribute('capture'); cam.multiple = true; cam.click(); }
+  if (a === 'del' && confirm(`${itemLabel(it)} 사진 페이지를 지울까요?${it.ins.details.length ? `\n디테일 사진 ${it.ins.details.length}장도 함께 지워집니다.` : ''}`)) {
+    for (const p of [...it.ins.photos, ...it.ins.details]) await DB.del('blobs', p);
     C.doc.inserts = C.doc.inserts.filter(x => x.id !== it.ins.id);
     await DB.put('docs', C.doc);
     buildItems(); renderList(); show(C.idx - 1);
@@ -299,8 +344,10 @@ $('#actions').addEventListener('click', async e => {
 });
 
 $('#camInput').addEventListener('change', async e => {
-  const file = e.target.files[0]; e.target.value = '';
+  const files = [...e.target.files]; e.target.value = '';
+  const file = files[0];
   if (!file || !C.doc) return;
+  if (camMode === 'detail') return addDetails(files);
   try {
     busy('사진 넣는 중…');
     const blob = await shrinkPhoto(file);
@@ -320,6 +367,22 @@ $('#camInput').addEventListener('change', async e => {
     toast(camMode === 'retake' ? '사진을 바꿨습니다' : `${it.p}쪽 뒤에 사진 페이지를 넣었습니다`);
   } catch (err) { busy(''); alert('사진을 넣지 못했습니다.\n' + err.message); }
 });
+
+async function addDetails(files) {
+  const it = C.items[C.idx]; if (it.t === 'pdf') return;
+  try {
+    for (let k = 0; k < files.length; k++) {
+      busy(`디테일 사진 넣는 중… ${k + 1}/${files.length}`);
+      const pid = uid(); await DB.put('blobs', await shrinkPhoto(files[k]), pid);
+      it.ins.details.push(pid);
+    }
+    await DB.put('docs', C.doc);
+    buildItems(); renderList(); busy('');
+    const last = it.ins.details.length - 1, chunk = Math.floor(last / 4);
+    show(C.items.findIndex(x => x.t === 'detail' && x.ins.id === it.ins.id && x.chunk === chunk));
+    toast(`디테일 사진 ${files.length}장을 넣었습니다 · 모두 ${it.ins.details.length}장`);
+  } catch (err) { busy(''); alert('사진을 넣지 못했습니다.\n' + err.message); }
+}
 
 // 폰 사진(수 MB)을 긴 변 2400px로 줄여서 저장 공간 절약. 방향(세로/가로)은 사진 정보대로 맞춤
 async function shrinkPhoto(file, max = 2400) {
