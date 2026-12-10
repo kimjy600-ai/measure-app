@@ -73,6 +73,14 @@
     <div class="sub" id="voiceSub">예: "천백칠십이" 또는 "일일칠이" → 1172</div>
   </div>
   <div class="row"><label class="chk"><input type="checkbox" id="optLocal"> 폰 안에서만 인식 (인터넷 없이)</label></div>
+  <div class="row" style="margin-top:8px"><button id="btnInstall" style="flex:1">📥 인터넷 없이 쓸 한국어 음성 받기</button></div>
+  <div class="sub" id="installSub" style="color:var(--dim);font-size:14px;margin:6px 2px">인터넷이 될 때 한 번 눌러 주세요</div>
+
+  <h2>음성 시험 2 · 키보드 마이크</h2>
+  <div class="big" style="padding:14px;text-align:left">
+    <input type="text" id="kbVoice" placeholder="여기를 누르고, 키보드의 🎤 버튼으로 말하기" autocomplete="off" style="width:100%;font-size:18px;padding:14px">
+    <div class="sub" id="kbSub" style="text-align:left">삼성 키보드나 Gboard의 마이크를 씁니다. 비행기 모드에서도 되는지 시험해 보세요.</div>
+  </div>
 
   <h2>측정 기록 <span class="row"><button id="btnCopy">복사</button><button id="btnClear">지우기</button></span></h2>
   <ol id="hist"></ol>
@@ -226,7 +234,13 @@ laser.addEventListener('status', e => {
   if (kind === 'ok') requestWake();
 });
 
-laser.addEventListener('log', e => log(e.detail.bytes ? `${e.detail.label}  ${hex(e.detail.bytes)}` : e.detail.label));
+let lastLine = '', repeat = 0;
+laser.addEventListener('log', e => {
+  const line = e.detail.bytes ? `${e.detail.label}  ${hex(e.detail.bytes)}` : e.detail.label;
+  if (line === lastLine) { repeat++; return; }   // 같은 신호 반복은 생략
+  if (repeat) log(`   (위 신호 ${repeat}번 더 반복)`);
+  lastLine = line; repeat = 0; log(line);
+});
 
 laser.addEventListener('measurement', e => {
   const { mm, meters } = e.detail;
@@ -349,6 +363,49 @@ $('btnMic').addEventListener('click', () => {
   };
   rec.onend = () => { listening = false; $('btnMic').textContent = '🎤 누르고 숫자 말하기'; };
   try { rec.start(); } catch (err) { $('voiceSub').textContent = '시작 실패: ' + err.message; }
+});
+
+/* ===== 인터넷 없이 쓸 한국어 음성 데이터 받기 ===== */
+const LOCAL = { langs: ['ko-KR'], processLocally: true };
+async function localState() {
+  try {
+    if (SR?.available) return await SR.available(LOCAL);                 // 최신 크롬
+    if (SR?.availableOnDevice) return await SR.availableOnDevice('ko-KR'); // 이전 이름
+  } catch (e) { return '확인 실패: ' + e.message; }
+  return '지원 안 함';
+}
+const stateText = { available: '✅ 설치됨 · 인터넷 없이 쓸 수 있습니다', downloadable: '받을 수 있음 · 버튼을 눌러 받으세요',
+  downloading: '⏳ 받는 중…', unavailable: '❌ 이 폰의 크롬은 한국어 오프라인 인식을 지원하지 않습니다', '지원 안 함': '❌ 이 크롬 버전에는 오프라인 음성 기능이 없습니다' };
+async function showState() { const st = await localState(); $('installSub').textContent = '상태: ' + (stateText[st] || st); log('오프라인 음성 상태: ' + st); return st; }
+// 상태 확인은 버튼을 눌렀을 때만 (페이지 열 때 자동으로 하면 일부 크롬이 멈춤)
+$('btnInstall').addEventListener('click', async () => {
+  $('installSub').textContent = '⏳ 받는 중… (잠시 기다려 주세요)';
+  try {
+    let ok;
+    if (SR?.install) ok = await SR.install(LOCAL);
+    else if (SR?.installOnDevice) ok = await SR.installOnDevice('ko-KR');
+    else { $('installSub').textContent = stateText['지원 안 함']; return; }
+    log('오프라인 음성 설치 결과: ' + ok);
+  } catch (e) { log('설치 오류: ' + e.name + ' ' + e.message); }
+  const st = await showState();
+  if (st === 'available') $('optLocal').checked = true;
+});
+
+/* ===== 키보드 마이크로 받은 글자 → 숫자 ===== */
+let kbTimer;
+$('kbVoice').addEventListener('input', e => {
+  clearTimeout(kbTimer);
+  kbTimer = setTimeout(() => {
+    const txt = e.target.value.trim(); if (!txt) return;
+    const n = koreanToNumber(txt);
+    if (n != null && !Number.isNaN(n) && n > 0) {
+      $('kbSub').textContent = `"${txt}" → ${n.toLocaleString('ko-KR')} mm`;
+      history.unshift({ mm: n, t: time() + ' ⌨️🎤' }); renderHistory();
+      if ($('optBeep').checked) feedback();
+      log(`키보드 음성 "${txt}" → ${n}`);
+      e.target.value = '';
+    } else $('kbSub').textContent = `"${txt}" → 숫자를 찾지 못했습니다`;
+  }, 900);
 });
 </script>
 </body>
