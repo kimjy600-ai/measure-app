@@ -104,5 +104,6 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
 .dtile .num{width:1.6em;height:1.6em;border-radius:50%;background:var(--red);color:#fff;font-weight:800;display:inline-flex;align-items:center;justify-content:center;font-size:.85em}
 .dtile .x{position:absolute;top:6px;right:6px;width:34px;height:34px;border-radius:17px;background:rgba(0,0,0,.55);color:#fff;font-size:15px}
 .tag.blue{background:var(--acc)}
+.pitem .tag{color:#fff;font-size:11px}   /* 목록의 회색 글씨 규칙(.pitem span)이 태그 글씨를 덮지 않도록 */
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .row2 .btn{min-height:46px;padding:10px 6px;font-size:14px}
