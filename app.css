@@ -107,3 +107,33 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
 .pitem .tag{color:#fff;font-size:11px}   /* 목록의 회색 글씨 규칙(.pitem span)이 태그 글씨를 덮지 않도록 */
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .row2 .btn{min-height:46px;padding:10px 6px;font-size:14px}
+
+/* 치수 넣기 화면 */
+#dim{z-index:30;background:#fff}
+.dimstage{touch-action:none;background:#2a2d31}
+#dimCanvas{position:absolute;inset:0;touch-action:none}
+.dimhint{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:rgba(0,0,0,.6);color:#fff;border-radius:12px;padding:8px 14px;font-size:14px;pointer-events:none}
+.dimhint[hidden]{display:none}
+.laser{display:flex;align-items:center;gap:8px;background:var(--soft);border-radius:12px;padding:6px 6px 6px 10px;font-size:13px}
+.laser .chip{min-height:34px;padding:5px 12px}
+.dot{width:11px;height:11px;border-radius:50%;background:#b9bfc6;flex:none}
+.dot.ok{background:#3ecf8e;box-shadow:0 0 6px #3ecf8e}.dot.busy{background:var(--warn)}.dot.err{background:var(--red)}
+.dlist{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:5px}
+.dempty{color:var(--dim);font-size:13px;line-height:1.6;padding:14px 6px;text-align:center}
+.dempty b{color:var(--ink)}
+.ditem{border:1px solid var(--line);border-radius:12px;padding:8px 10px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;text-align:left}
+.ditem .no{font-size:18px;font-weight:800;color:var(--red)}
+.ditem b{font-size:17px;font-variant-numeric:tabular-nums}
+.ditem.done .no{color:var(--acc)}
+.ditem.act{border:2px solid #ff9a1f;background:#fff5e8}
+.ditem.act .no{color:#ff9a1f}
+.ditem .warn{font-size:12px;color:#b26a00;background:#ffe9c2;border-radius:6px;padding:1px 6px;font-weight:700}
+.ditem .rds{flex-basis:100%;display:flex;flex-wrap:wrap;gap:4px}
+.ditem .rds button{font-size:12px;border:1px solid #d5d9de;border-radius:8px;padding:3px 7px;background:#fff;font-variant-numeric:tabular-nums}
+.ditem.flash{animation:dflash .6s ease-out}
+@keyframes dflash{from{background:#c9f2dd}}
+.btn:disabled{opacity:.4}
+.busy .box.col{flex-direction:column;align-items:stretch;gap:8px;min-width:280px;max-width:90vw}
+.busy .box.col b{font-size:17px}
+.dimtxt{font-weight:500;font-size:13px;color:var(--dim)}
+.dtile .x.dm{right:46px}

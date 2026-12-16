@@ -15,7 +15,7 @@
 <!-- 첫 화면: 현장 폴더 + PDF 목록 -->
 <section id="home" class="view">
   <aside class="side">
-    <div class="ttl">실측 노트<span class="ver">v0.2</span></div>
+    <div class="ttl">실측 노트<span class="ver">v0.3</span></div>
     <div class="sect">현장</div>
     <div id="folderList" class="flist"></div>
     <button id="btnNewFolder" class="link">＋ 새 현장 폴더</button>
@@ -51,6 +51,28 @@
   </aside>
 </section>
 
+<!-- 치수 넣기: 왼쪽 사진에 선 긋기, 오른쪽 치수 목록·레이저 -->
+<section id="dim" class="view" hidden>
+  <div id="dimStage" class="stage dimstage">
+    <canvas id="dimCanvas"></canvas>
+    <div id="dimHint" class="dimhint">펜이나 손가락으로 <b>잴 곳에 선</b>을 그으세요</div>
+  </div>
+  <aside class="panel">
+    <div class="ttl"><button id="dimBack" class="icon" aria-label="뒤로">←</button><b id="dimTitle" class="ell">치수 넣기</b></div>
+    <div class="laser"><span id="dimDot" class="dot"></span><span id="dimStatus" class="ell grow">레이저 연결 안 됨</span><button id="dimConnect" class="chip">연결</button></div>
+    <div id="dimList" class="dlist"></div>
+    <div class="row2"><button class="btn g" id="dimType">⌨ 직접 입력</button><button class="btn g" id="dimNextBtn">다음 ▶</button></div>
+    <div class="row2"><button class="btn g" id="dimUndo">↶ 되돌리기</button><button class="btn red" id="dimDelLine">🗑 선 지우기</button></div>
+    <button class="btn" id="dimSave">💾 이미지 한 장으로 저장</button>
+  </aside>
+</section>
+<div id="dimDone" class="busy" hidden><div class="box col">
+  <b>저장했습니다</b><span id="dimDoneTxt" class="dimtxt"></span>
+  <button class="btn" id="dimShare">📤 공유 (삼성노트·카톡으로 보내기)</button>
+  <button class="btn g" id="dimDownload">⬇ 태블릿에 이미지로 저장</button>
+  <button class="btn g" id="dimDoneClose">닫기</button>
+</div></div>
+
 <input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden>
 <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
 
@@ -59,6 +81,7 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="lib/pdf.min.js"></script>
+<script src="dim.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

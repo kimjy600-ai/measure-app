@@ -1,6 +1,6 @@
 // 인터넷이 없어도 앱이 열리도록 파일을 폰에 저장해 둡니다. 파일을 고치면 VERSION을 올립니다.
-const VERSION = 'v0.2-1';
-const FILES = ['./', 'index.html', 'app.css', 'app.js', 'lib/pdf.min.js', 'lib/pdf.worker.min.js',
+const VERSION = 'v0.3-1';
+const FILES = ['./', 'index.html', 'app.css', 'app.js', 'dim.js', 'lib/pdf.min.js', 'lib/pdf.worker.min.js',
   'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'test.html'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => {

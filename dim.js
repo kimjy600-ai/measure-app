@@ -1,0 +1,355 @@
+'use strict';
+/* 치수 넣기 화면 — 사진(또는 도면 쪽) 위에 선을 긋고, 보쉬 레이저·직접 입력으로 치수를 넣은 뒤 이미지 한 장으로 저장
+ * - 선을 그은 순서대로 ①②③… 번호. 지금 칸(주황)에 측정값이 계속 쌓이고, [다음 ▶]이나 칸을 눌러서 넘어감
+ * - 같은 자리를 여러 번 재면 가장 작은 값을 씀(레이저가 비뚤면 항상 길게 나오므로). 값 차이가 10mm 넘으면 ⚠
+ * 앱(app.js)은 window.DimEditor.open({...})으로 부른다. */
+(() => {
+const $ = s => document.querySelector(s);
+const fmt = n => n.toLocaleString('ko-KR');
+const CIRC = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
+const no = i => CIRC[i] || `(${i + 1})`;
+const WARN_MM = 10;
+
+/* ---------- 보쉬 GLM 레이저 (test.html에서 시험한 것과 같은 방식) ---------- */
+class GlmLaser extends EventTarget {
+  static SERVICE = '02a6c0d0-0451-4000-b000-fb3210111989';
+  static CHAR    = '02a6c0d1-0451-4000-b000-fb3210111989';
+  static CMD_AUTOSYNC = new Uint8Array([0xC0, 0x55, 0x02, 0x01, 0x00, 0x1A]);
+  device = null; char = null; manualClose = false; lastKey = ''; lastAt = 0;
+  static get supported() { return !!(navigator.bluetooth && navigator.bluetooth.requestDevice); }
+  async connect() {
+    this.manualClose = false;
+    this._status('busy', '측정기 고르는 중…');
+    this.device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [GlmLaser.SERVICE] }, { namePrefix: 'GLM' }, { namePrefix: 'Bosch' }],
+      optionalServices: [GlmLaser.SERVICE],
+    });
+    this.device.addEventListener('gattserverdisconnected', () => this._onDisconnected());
+    await this._setup();
+  }
+  async _setup() {
+    this._status('busy', '연결 중…');
+    const server = await this.device.gatt.connect();
+    const svc = await server.getPrimaryService(GlmLaser.SERVICE);
+    this.char = await svc.getCharacteristic(GlmLaser.CHAR);
+    this.char.addEventListener('characteristicvaluechanged', e => this._onData(e.target.value));
+    await this.char.startNotifications();
+    await new Promise(r => setTimeout(r, 300));
+    const w = GlmLaser.CMD_AUTOSYNC;
+    if (this.char.writeValueWithResponse) await this.char.writeValueWithResponse(w); else await this.char.writeValue(w);
+    this._status('ok', `${this.device.name || '레이저'} 연결됨`);
+  }
+  _onData(dv) {
+    const b = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+    if (b.length >= 11 && b[0] === 0xC0 && b[1] === 0x55 && b[2] === 0x10 && b[3] === 0x06) {
+      const m = new DataView(b.buffer, b.byteOffset + 7, 4).getFloat32(0, true);
+      if (!Number.isFinite(m) || m <= 0) return;
+      const key = Array.from(b.slice(0, 11)).join(','), now = Date.now();
+      if (key === this.lastKey && now - this.lastAt < 400) return;   // 같은 패킷이 두 번 오는 경우
+      this.lastKey = key; this.lastAt = now;
+      this.dispatchEvent(new CustomEvent('measurement', { detail: { mm: Math.round(m * 1000) } }));
+    }
+  }
+  async _onDisconnected() {
+    this.char = null;
+    if (this.manualClose) { this._status('', '레이저 연결 안 됨'); return; }
+    for (let i = 1; i <= 5 && !this.manualClose; i++) {      // 측정기가 절전으로 끊기면 다시 연결
+      this._status('busy', `끊겨서 다시 연결 중… (${i}/5)`);
+      await new Promise(r => setTimeout(r, 1500 * i));
+      try { await this._setup(); return; } catch {}
+    }
+    if (!this.manualClose) this._status('err', '연결이 끊겼습니다 · 측정기 블루투스를 켜고 [연결]');
+  }
+  disconnect() { this.manualClose = true; if (this.device?.gatt?.connected) this.device.gatt.disconnect(); else this._status('', '레이저 연결 안 됨'); }
+  simulate(mm) { this.dispatchEvent(new CustomEvent('measurement', { detail: { mm } })); }
+  _status(kind, text) { this.kind = kind; this.text = text; this.dispatchEvent(new CustomEvent('status', { detail: { kind, text } })); }
+}
+
+// 한국어 숫자 말 → 숫자 ("천백칠십이", "일일칠이", "1,172" 모두). 키보드 마이크로 말해도 됨
+function koreanToNumber(text) {
+  const t = String(text).replace(/[,\s.]|밀리미터|밀리|미리|mm/gi, '');
+  const d = t.match(/\d+/g);
+  if (d && !/[천백십만]/.test(t)) return parseInt(d.join(''), 10);
+  const D = { 공: 0, 영: 0, 빵: 0, 일: 1, 하나: 1, 이: 2, 둘: 2, 삼: 3, 셋: 3, 사: 4, 넷: 4, 오: 5, 육: 6, 륙: 6, 칠: 7, 팔: 8, 구: 9 };
+  const U = { 십: 10, 백: 100, 천: 1000 };
+  const tokens = t.match(/\d+|하나|둘|셋|넷|[공영빵일이삼사오육륙칠팔구십백천만]/g);
+  if (!tokens) return null;
+  if (!tokens.some(k => U[k] || k === '만')) { const s = tokens.map(k => /\d/.test(k) ? k : D[k]).join(''); return s ? parseInt(s, 10) : null; }
+  let total = 0, part = 0, cur = null;
+  for (const k of tokens) {
+    if (/\d/.test(k)) cur = parseInt(k, 10);
+    else if (k in D) cur = D[k];
+    else if (U[k]) { part += (cur ?? 1) * U[k]; cur = null; }
+    else if (k === '만') { total += (part + (cur ?? 0) || 1) * 10000; part = 0; cur = null; }
+  }
+  return total + part + (cur ?? 0);
+}
+
+const laser = new GlmLaser();
+let wakeLock = null;
+async function keepAwake() {
+  if (!('wakeLock' in navigator) || wakeLock) return;
+  try { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => wakeLock = null); } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && laser.char) keepAwake(); });
+
+let audio;
+function beep() {
+  try {
+    audio ??= new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 1760; g.gain.value = 0.15; o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.08);
+  } catch {}
+  navigator.vibrate?.(60);
+}
+
+/* ---------- 화면 상태 ---------- */
+const E = { open: false, img: null, W: 0, H: 0, lines: [], act: -1, undo: [], opts: null, view: null, rects: [], draft: null, pid: null, dirty: false };
+const valOf = L => L.r.length ? Math.min(...L.r) : null;
+const warnOf = L => L.r.length > 1 && Math.max(...L.r) - Math.min(...L.r) > WARN_MM;
+
+function snapshot() { E.undo.push(JSON.stringify({ lines: E.lines, act: E.act })); if (E.undo.length > 60) E.undo.shift(); }
+function changed() { E.dirty = true; render(); renderList(); E.opts?.onChange?.(E.lines.map(L => ({ a: L.a, b: L.b, r: L.r }))); }
+
+/* ---------- 그리기 ---------- */
+function layout() {
+  const st = $('#dimStage'), cv = $('#dimCanvas'), dpr = Math.min(devicePixelRatio || 1, 2.5);
+  const cw = st.clientWidth, ch = st.clientHeight;
+  cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr); cv.style.width = cw + 'px'; cv.style.height = ch + 'px';
+  const s = Math.min((cw - 16) / E.W, (ch - 16) / E.H);
+  E.view = { s, ox: (cw - E.W * s) / 2, oy: (ch - E.H * s) / 2, dpr };
+  render();
+}
+const toScr = p => ({ x: E.view.ox + p.x * E.view.s, y: E.view.oy + p.y * E.view.s });
+const toImg = (x, y) => ({ x: Math.max(0, Math.min(E.W, (x - E.view.ox) / E.view.s)), y: Math.max(0, Math.min(E.H, (y - E.view.oy) / E.view.s)) });
+
+// 선 하나 그리기 (화면/저장 공용). k = 굵기·글씨 크기 배율
+function drawLine(g, a, b, k, color) {
+  const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len, t = 9 * k;
+  g.strokeStyle = color; g.lineWidth = 3 * k; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y);
+  g.moveTo(a.x + nx * t, a.y + ny * t); g.lineTo(a.x - nx * t, a.y - ny * t);
+  g.moveTo(b.x + nx * t, b.y + ny * t); g.lineTo(b.x - nx * t, b.y - ny * t);
+  g.stroke();
+}
+// 치수 칸 그리기. 반환: 칸 사각형 (누르기 판정용)
+function drawLabel(g, L, i, a, b, k, style) {
+  const v = valOf(L), text = `${no(i)} ${v == null ? '—' : fmt(v)}${warnOf(L) && style !== 'out' ? ' ⚠' : ''}`;
+  g.font = `700 ${Math.round(20 * k)}px system-ui,"Noto Sans KR","Malgun Gothic",sans-serif`;
+  const w = g.measureText(text).width + 16 * k, h = 30 * k;
+  const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+  const x = cx - w / 2, y = cy - h / 2;
+  const [bg, fg, bd] = style === 'act' ? ['#ff9a1f', '#fff', '#ff9a1f']
+    : style === 'out' ? ['#fff', '#111', '#e8483f']
+    : v == null ? ['#fff', '#666', '#e8483f'] : ['#2f6fed', '#fff', '#2f6fed'];
+  g.fillStyle = bg; g.strokeStyle = bd; g.lineWidth = 2 * k;
+  g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, 7 * k) : g.rect(x, y, w, h); g.fill(); g.stroke();
+  g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, cx, cy + 1 * k);
+  return { x, y, w, h };
+}
+
+function render() {
+  if (!E.open || !E.view) return;
+  const cv = $('#dimCanvas'), g = cv.getContext('2d'), { s, ox, oy, dpr } = E.view;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, cv.width, cv.height);
+  g.drawImage(E.img, ox, oy, E.W * s, E.H * s);
+  E.rects = [];
+  E.lines.forEach((L, i) => drawLine(g, toScr(L.a), toScr(L.b), 1, i === E.act ? '#ff9a1f' : '#e8483f'));
+  if (E.draft) drawLine(g, toScr(E.draft.a), toScr(E.draft.b), 1, '#ff9a1f');
+  E.lines.forEach((L, i) => { E.rects[i] = drawLabel(g, L, i, toScr(L.a), toScr(L.b), 1, i === E.act ? 'act' : ''); });
+  $('#dimHint').hidden = E.lines.length > 0;
+}
+
+function renderList() {
+  const st = laser.kind;
+  $('#dimDot').className = 'dot ' + (st || '');
+  $('#dimStatus').textContent = laser.text || (GlmLaser.supported ? '레이저 연결 안 됨' : '이 브라우저는 블루투스 안 됨 (크롬으로 열기)');
+  $('#dimConnect').textContent = st === 'ok' || st === 'busy' ? '끊기' : '연결';
+  $('#dimConnect').disabled = !GlmLaser.supported;
+  $('#dimList').innerHTML = !E.lines.length
+    ? `<div class="dempty">왼쪽 사진에서 <b>잴 곳에 선</b>을 그으세요.<br>그은 순서대로 ①②③ 번호가 붙습니다.<br><br>그다음 레이저로 재면<br><b>주황색 칸</b>에 값이 들어갑니다.</div>`
+    : E.lines.map((L, i) => {
+        const v = valOf(L);
+        return `<div class="ditem ${i === E.act ? 'act' : ''} ${v != null ? 'done' : ''}" data-li="${i}" role="button">
+          <span class="no">${no(i)}</span><b>${v == null ? (i === E.act ? '측정 기다리는 중' : '—') : fmt(v) + ' mm'}</b>${warnOf(L) ? '<span class="warn" title="값 차이가 10mm보다 큽니다. 다시 재 보세요">⚠ 차이 큼</span>' : ''}
+          ${L.r.length > 1 || (i === E.act && L.r.length) ? `<div class="rds">${L.r.map((r, j) => `<button data-rd="${i}:${j}" aria-label="${fmt(r)} 지우기">${fmt(r)}${i === E.act ? ' ✕' : ''}</button>`).join('')}</div>` : ''}</div>`;
+      }).join('');
+  $('#dimList .act')?.scrollIntoView({ block: 'nearest' });
+  $('#dimDelLine').disabled = E.act < 0; $('#dimUndo').disabled = !E.undo.length;
+  $('#dimType').disabled = E.act < 0; $('#dimNextBtn').disabled = E.lines.length < 2;
+  $('#dimSave').disabled = !E.lines.length;
+}
+
+/* ---------- 선 긋기 / 칸 누르기 ---------- */
+function hitLabel(x, y) {
+  for (let i = E.rects.length - 1; i >= 0; i--) { const r = E.rects[i]; if (r && x >= r.x - 8 && x <= r.x + r.w + 8 && y >= r.y - 8 && y <= r.y + r.h + 8) return i; }
+  return -1;
+}
+function snap(a, b) {   // 거의 수평·수직이면 딱 맞춤 (6° 이내)
+  const ang = Math.abs(Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI);
+  if (ang < 6 || ang > 174) return { x: b.x, y: a.y };
+  if (Math.abs(ang - 90) < 6) return { x: a.x, y: b.y };
+  return b;
+}
+function pos(e) { const r = $('#dimCanvas').getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+
+function bindCanvas() {
+  const cv = $('#dimCanvas');
+  cv.addEventListener('pointerdown', e => {
+    if (E.pid != null) return;                      // 두 번째 손가락 무시
+    const p = pos(e), hit = hitLabel(p.x, p.y);
+    if (hit >= 0) { E.act = hit; render(); renderList(); return; }
+    E.pid = e.pointerId; cv.setPointerCapture(e.pointerId);
+    const a = toImg(p.x, p.y); E.draft = { a, b: a };
+  });
+  cv.addEventListener('pointermove', e => {
+    if (e.pointerId !== E.pid || !E.draft) return;
+    const p = pos(e); E.draft.b = snap(E.draft.a, toImg(p.x, p.y)); render();
+  });
+  const end = e => {
+    if (e.pointerId !== E.pid) return;
+    E.pid = null; const d = E.draft; E.draft = null;
+    if (d && Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) * E.view.s > 24) {   // 너무 짧으면 실수로 보고 버림
+      snapshot();
+      E.lines.push({ a: d.a, b: d.b, r: [] });
+      if (E.act < 0 || E.lines[E.act].r.length) E.act = firstEmpty(E.lines.length - 1);
+      changed();
+    } else render();
+  };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+}
+const firstEmpty = fallback => { const i = E.lines.findIndex(L => !L.r.length); return i >= 0 ? i : fallback; };
+
+function addReading(mm, src) {
+  if (!E.open) return;
+  if (E.act < 0) { toast('먼저 사진에 선을 그어 주세요'); return; }
+  snapshot();
+  E.lines[E.act].r.push(mm);
+  beep(); changed();
+  const box = document.querySelector('#dimList .act'); box?.classList.remove('flash'); void box?.offsetWidth; box?.classList.add('flash');
+}
+
+function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 2600); }
+
+/* ---------- 저장: 원본 크기 이미지 한 장 ---------- */
+async function exportImage() {
+  const k = Math.max(E.W, E.H) / 900, foot = Math.round(46 * k);
+  const c = document.createElement('canvas'); c.width = E.W; c.height = E.H + foot;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(E.img, 0, 0, E.W, E.H);
+  E.lines.forEach(L => drawLine(g, L.a, L.b, k, '#e8483f'));
+  E.lines.forEach((L, i) => drawLabel(g, L, i, L.a, L.b, k * 1.5, 'out'));   // 삼성노트에 붙여 작게 봐도 읽히도록 글씨 크게
+  // 아래 띠: 현장·가구 번호·날짜, 그리고 치수 목록
+  g.fillStyle = '#1d2228'; g.fillRect(0, E.H, c.width, foot);
+  g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.textAlign = 'left';
+  g.font = `600 ${Math.round(18 * k)}px system-ui,"Noto Sans KR","Malgun Gothic",sans-serif`;
+  g.fillText(E.opts.footer || '', 14 * k, E.H + foot / 2);
+  g.textAlign = 'right';
+  const list = E.lines.map((L, i) => `${no(i)} ${valOf(L) == null ? '—' : fmt(valOf(L))}`).join('   ');
+  g.fillText(list, c.width - 14 * k, E.H + foot / 2, c.width * 0.6);
+  return await new Promise(res => c.toBlob(res, 'image/jpeg', 0.9));
+}
+
+let lastFile = null;
+async function save() {
+  if (E.lines.some(L => !L.r.length) && !confirm('아직 값이 없는 칸이 있습니다. 그래도 저장할까요?')) return;
+  $('#busyText').textContent = '이미지 만드는 중…'; $('#busy').hidden = false;
+  try {
+    const blob = await exportImage();
+    await E.opts.onSave?.(blob, E.lines);
+    E.dirty = false;
+    const d = new Date(), p = n => String(n).padStart(2, '0');
+    const name = `${(E.opts.fileBase || '치수').replace(/[\\/:*?"<>|]/g, '_')}_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.jpg`;
+    lastFile = new File([blob], name, { type: 'image/jpeg' });
+    $('#busy').hidden = true;
+    $('#dimDoneTxt').textContent = E.opts.savedText || '앱에 저장했습니다.';
+    $('#dimShare').hidden = !(navigator.canShare && navigator.canShare({ files: [lastFile] }));
+    $('#dimDone').hidden = false;
+  } catch (err) { $('#busy').hidden = true; alert('이미지를 만들지 못했습니다.\n' + err.message); }
+}
+
+/* ---------- 열기 / 닫기 ---------- */
+async function open(opts) {
+  const url = URL.createObjectURL(opts.blob);
+  const img = new Image();
+  await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('사진을 열지 못했습니다')); img.src = url; });
+  Object.assign(E, { open: true, img, url, W: img.naturalWidth, H: img.naturalHeight, opts, undo: [], draft: null, pid: null, dirty: false,
+    lines: (opts.lines || []).map(L => ({ a: L.a, b: L.b, r: [...(L.r || [])] })) });
+  E.act = E.lines.length ? firstEmpty(0) : -1;
+  $('#dimTitle').textContent = opts.title || '치수 넣기';
+  $('#dim').hidden = false;
+  history.pushState({ ...(history.state || {}), dim: 1 }, '', location.hash || '#dim');
+  layout(); renderList();
+  if (laser.char) keepAwake();
+}
+function close() {
+  if (!E.open) return;
+  E.open = false; $('#dim').hidden = true; $('#dimDone').hidden = true;
+  URL.revokeObjectURL(E.url); E.img = null;
+  E.opts?.onClose?.();
+}
+
+/* ---------- 버튼 ---------- */
+function bind() {
+  bindCanvas();
+  $('#dimBack').addEventListener('click', () => history.back());
+  $('#dimConnect').addEventListener('click', async () => {
+    if (laser.kind === 'ok' || laser.kind === 'busy') { laser.disconnect(); return; }
+    try { await laser.connect(); keepAwake(); }
+    catch (e) { laser._status(e.name === 'NotFoundError' ? '' : 'err', e.name === 'NotFoundError' ? '레이저 연결 안 됨' : '연결 실패: ' + e.message); }
+  });
+  laser.addEventListener('status', renderList);
+  laser.addEventListener('measurement', e => addReading(e.detail.mm, 'laser'));
+  $('#dimList').addEventListener('click', e => {
+    const rd = e.target.closest('[data-rd]');
+    if (rd) {
+      const [i, j] = rd.dataset.rd.split(':').map(Number);
+      if (i !== E.act) { E.act = i; render(); renderList(); return; }
+      snapshot(); E.lines[i].r.splice(j, 1); changed(); return;
+    }
+    const it = e.target.closest('[data-li]'); if (it) { E.act = +it.dataset.li; render(); renderList(); }
+  });
+  $('#dimNextBtn').addEventListener('click', () => {
+    if (!E.lines.length) return;
+    const n = E.lines.length;
+    for (let s = 1; s <= n; s++) { const i = (E.act + s) % n; if (!E.lines[i].r.length) { E.act = i; render(); renderList(); return; } }
+    E.act = (E.act + 1) % n; render(); renderList();
+  });
+  $('#dimType').addEventListener('click', () => {
+    if (E.act < 0) return;
+    const t = prompt(`${no(E.act)} 치수 (mm)\n숫자로 쓰거나 키보드 🎤로 말해도 됩니다`, '');
+    if (t == null || !t.trim()) return;
+    const n = koreanToNumber(t);
+    if (n == null || Number.isNaN(n) || n <= 0) { alert(`"${t}"에서 숫자를 찾지 못했습니다`); return; }
+    addReading(n, 'type');
+  });
+  $('#dimUndo').addEventListener('click', () => {
+    const s = E.undo.pop(); if (!s) return;
+    const o = JSON.parse(s); E.lines = o.lines; E.act = o.act; changed();
+  });
+  $('#dimDelLine').addEventListener('click', () => {
+    if (E.act < 0) return;
+    const L = E.lines[E.act];
+    if (L.r.length && !confirm(`${no(E.act)} 선과 측정값 ${L.r.length}개를 지울까요?`)) return;
+    snapshot(); E.lines.splice(E.act, 1);
+    E.act = E.lines.length ? Math.min(E.act, E.lines.length - 1) : -1; changed();
+  });
+  $('#dimSave').addEventListener('click', save);
+  $('#dimShare').addEventListener('click', async () => {
+    try { await navigator.share({ files: [lastFile], title: lastFile.name }); } catch (e) { if (e.name !== 'AbortError') alert('공유하지 못했습니다.\n' + e.message); }
+  });
+  $('#dimDownload').addEventListener('click', () => {
+    const u = URL.createObjectURL(lastFile), a = document.createElement('a');
+    a.href = u; a.download = lastFile.name; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 5000);
+    toast('다운로드 폴더에 저장했습니다');
+  });
+  $('#dimDoneClose').addEventListener('click', () => { $('#dimDone').hidden = true; });
+  let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (E.open) layout(); }, 150); });
+}
+bind();
+
+window.DimEditor = { open, close, isOpen: () => E.open, laser, _test: { addReading, koreanToNumber, E } };
+})();
