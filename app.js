@@ -478,6 +478,11 @@ $('#btnRotateOk').addEventListener('click', () => document.body.classList.add('p
   catch (err) { alert('폰 저장 공간을 열지 못했습니다.\n' + err.message); return; }
   await renderHome();
   history.replaceState({}, '', location.pathname);
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    // 새 버전이 들어오면 한 번 자동으로 다시 열기 (치수 화면에서 작업 중일 때는 하지 않음)
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !DimEditor.isOpen()) location.reload(); });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+  }
 })();
 }
