@@ -410,13 +410,13 @@ async function shrinkPhoto(file, max = 2400) {
  * [저장]하면 치수가 그려진 이미지를 사진 페이지 뒤 디테일로 넣는다. 다시 저장하면 그 이미지를 바꿔 끼운다. */
 const MK = id => 'marks:' + id;
 async function openDim(key, blob, title, put) {
-  const rec = (await DB.get('blobs', MK(key))) || { lines: [], out: null };
+  const rec = (await DB.get('blobs', MK(key))) || { lines: [], strokes: [], out: null };
   const folder = S.folders.find(f => f.id === C.doc.folderId)?.name || '';
   let goto = null;
   await DimEditor.open({
-    blob, title: `${title} · 치수`, lines: rec.lines, fileBase: `${folder}_${title}`,
+    blob, title: `${title} · 치수`, lines: rec.lines, strokes: rec.strokes || [], fileBase: `${folder}_${title}`,
     footer: [folder, title, fmtDate(Date.now())].filter(Boolean).join('  ·  '),
-    onChange: lines => { rec.lines = lines; DB.put('blobs', rec, MK(key)); },
+    onChange: (lines, strokes) => { rec.lines = lines; rec.strokes = strokes; DB.put('blobs', rec, MK(key)); },
     onSave: async (out, lines) => { rec.lines = lines; const r = await put(out, rec.out); rec.out = r.id; goto = r.goto; await DB.put('blobs', rec, MK(key)); await DB.put('docs', C.doc); },
     savedText: '치수 이미지를 앱의 사진 페이지에 넣었습니다. 삼성노트에 붙이려면 [공유]나 [태블릿에 저장]을 누르세요.',
     onClose: () => { buildItems(); renderList(); show(goto ? Math.max(0, C.items.findIndex(goto)) : C.idx); },

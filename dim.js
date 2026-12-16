@@ -2,6 +2,7 @@
 /* 치수 넣기 화면 — 사진(또는 도면 쪽) 위에 선을 긋고, 보쉬 레이저·직접 입력으로 치수를 넣은 뒤 이미지 한 장으로 저장
  * - 선을 그은 순서대로 ①②③… 번호. 지금 칸(주황)에 측정값이 계속 쌓이고, [다음 ▶]이나 칸을 눌러서 넘어감
  * - 같은 자리를 여러 번 재면 가장 작은 값을 씀(레이저가 비뚤면 항상 길게 나오므로). 값 차이가 10mm 넘으면 ⚠
+ * - [✏ 손글씨]로 바꾸면 자유롭게 쓸 수 있음(빨강·파랑·검정). 지우기는 [↶ 되돌리기]
  * 앱(app.js)은 window.DimEditor.open({...})으로 부른다. */
 (() => {
 const $ = s => document.querySelector(s);
@@ -104,12 +105,12 @@ function beep() {
 }
 
 /* ---------- 화면 상태 ---------- */
-const E = { open: false, img: null, W: 0, H: 0, lines: [], act: -1, undo: [], opts: null, view: null, rects: [], draft: null, pid: null, dirty: false };
+const E = { open: false, img: null, W: 0, H: 0, lines: [], strokes: [], mode: 'dim', color: '#e8483f', act: -1, undo: [], opts: null, view: null, rects: [], draft: null, pid: null, dirty: false };
 const valOf = L => L.r.length ? Math.min(...L.r) : null;
 const warnOf = L => L.r.length > 1 && Math.max(...L.r) - Math.min(...L.r) > WARN_MM;
 
-function snapshot() { E.undo.push(JSON.stringify({ lines: E.lines, act: E.act })); if (E.undo.length > 60) E.undo.shift(); }
-function changed() { E.dirty = true; render(); renderList(); E.opts?.onChange?.(E.lines.map(L => ({ a: L.a, b: L.b, r: L.r }))); }
+function snapshot() { E.undo.push(JSON.stringify({ lines: E.lines, strokes: E.strokes, act: E.act })); if (E.undo.length > 60) E.undo.shift(); }
+function changed() { E.dirty = true; render(); renderList(); E.opts?.onChange?.(E.lines.map(L => ({ a: L.a, b: L.b, r: L.r })), E.strokes); }
 
 /* ---------- 그리기 ---------- */
 function layout() {
@@ -131,6 +132,15 @@ function drawLine(g, a, b, k, color) {
   g.moveTo(a.x + nx * t, a.y + ny * t); g.lineTo(a.x - nx * t, a.y - ny * t);
   g.moveTo(b.x + nx * t, b.y + ny * t); g.lineTo(b.x - nx * t, b.y - ny * t);
   g.stroke();
+}
+// 손글씨 한 획 그리기 (점들을 부드럽게 이음). f = 이미지 좌표 → 그릴 좌표 변환, k = 굵기 배율
+function drawStroke(g, st, f, k) {
+  const P = st.pts.map(f); if (!P.length) return;
+  g.strokeStyle = st.c; g.fillStyle = st.c; g.lineWidth = st.w * k; g.lineCap = 'round'; g.lineJoin = 'round';
+  if (P.length === 1) { g.beginPath(); g.arc(P[0].x, P[0].y, st.w * k / 2, 0, Math.PI * 2); g.fill(); return; }
+  g.beginPath(); g.moveTo(P[0].x, P[0].y);
+  for (let i = 1; i < P.length - 1; i++) g.quadraticCurveTo(P[i].x, P[i].y, (P[i].x + P[i + 1].x) / 2, (P[i].y + P[i + 1].y) / 2);
+  g.lineTo(P[P.length - 1].x, P[P.length - 1].y); g.stroke();
 }
 // 치수 칸 그리기. 반환: 칸 사각형 (누르기 판정용)
 function drawLabel(g, L, i, a, b, k, style) {
@@ -155,10 +165,13 @@ function render() {
   g.clearRect(0, 0, cv.width, cv.height);
   g.drawImage(E.img, ox, oy, E.W * s, E.H * s);
   E.rects = [];
+  E.strokes.forEach(st => drawStroke(g, st, toScr, s));
+  if (E.ink) drawStroke(g, E.ink, toScr, s);
   E.lines.forEach((L, i) => drawLine(g, toScr(L.a), toScr(L.b), 1, i === E.act ? '#ff9a1f' : '#e8483f'));
   if (E.draft) drawLine(g, toScr(E.draft.a), toScr(E.draft.b), 1, '#ff9a1f');
   E.lines.forEach((L, i) => { E.rects[i] = drawLabel(g, L, i, toScr(L.a), toScr(L.b), 1, i === E.act ? 'act' : ''); });
-  $('#dimHint').hidden = E.lines.length > 0;
+  $('#dimHint').hidden = E.lines.length > 0 || E.strokes.length > 0;
+  $('#dimHint').innerHTML = E.mode === 'pen' ? '✏ 손글씨: 자유롭게 쓰세요' : '펜이나 손가락으로 <b>잴 곳에 선</b>을 그으세요';
 }
 
 function renderList() {
@@ -178,7 +191,9 @@ function renderList() {
   $('#dimList .act')?.scrollIntoView({ block: 'nearest' });
   $('#dimDelLine').disabled = E.act < 0; $('#dimUndo').disabled = !E.undo.length;
   $('#dimType').disabled = E.act < 0; $('#dimNextBtn').disabled = E.lines.length < 2;
-  $('#dimSave').disabled = !E.lines.length;
+  $('#dimSave').disabled = !E.lines.length && !E.strokes.length;
+  document.querySelectorAll('#dimTools [data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === E.mode));
+  document.querySelectorAll('#dimTools [data-color]').forEach(b => { b.classList.toggle('on', b.dataset.color === E.color); b.hidden = E.mode !== 'pen'; });
 }
 
 /* ---------- 선 긋기 / 칸 누르기 ---------- */
@@ -198,18 +213,30 @@ function bindCanvas() {
   const cv = $('#dimCanvas');
   cv.addEventListener('pointerdown', e => {
     if (E.pid != null) return;                      // 두 번째 손가락 무시
-    const p = pos(e), hit = hitLabel(p.x, p.y);
+    const p = pos(e);
+    if (E.mode === 'pen') {
+      E.pid = e.pointerId; cv.setPointerCapture(e.pointerId);
+      E.ink = { c: E.color, w: 3 / E.view.s, pts: [toImg(p.x, p.y)] }; render(); return;
+    }
+    const hit = hitLabel(p.x, p.y);
     if (hit >= 0) { E.act = hit; render(); renderList(); return; }
     E.pid = e.pointerId; cv.setPointerCapture(e.pointerId);
     const a = toImg(p.x, p.y); E.draft = { a, b: a };
   });
   cv.addEventListener('pointermove', e => {
-    if (e.pointerId !== E.pid || !E.draft) return;
+    if (e.pointerId !== E.pid) return;
+    if (E.ink) {
+      for (const ev of (e.getCoalescedEvents?.() || [e])) { const q = pos(ev); E.ink.pts.push(toImg(q.x, q.y)); }
+      render(); return;
+    }
+    if (!E.draft) return;
     const p = pos(e); E.draft.b = snap(E.draft.a, toImg(p.x, p.y)); render();
   });
   const end = e => {
     if (e.pointerId !== E.pid) return;
-    E.pid = null; const d = E.draft; E.draft = null;
+    E.pid = null;
+    if (E.ink) { const st = E.ink; E.ink = null; snapshot(); E.strokes.push(st); changed(); return; }
+    const d = E.draft; E.draft = null;
     if (d && Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) * E.view.s > 24) {   // 너무 짧으면 실수로 보고 버림
       snapshot();
       E.lines.push({ a: d.a, b: d.b, r: [] });
@@ -239,6 +266,7 @@ async function exportImage() {
   const g = c.getContext('2d');
   g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
   g.drawImage(E.img, 0, 0, E.W, E.H);
+  E.strokes.forEach(st => drawStroke(g, st, q => q, 1));
   E.lines.forEach(L => drawLine(g, L.a, L.b, k, '#e8483f'));
   E.lines.forEach((L, i) => drawLabel(g, L, i, L.a, L.b, k * 1.5, 'out'));   // 삼성노트에 붙여 작게 봐도 읽히도록 글씨 크게
   // 아래 띠: 현장·가구 번호·날짜, 그리고 치수 목록
@@ -254,7 +282,7 @@ async function exportImage() {
 
 let lastFile = null;
 async function save() {
-  if (E.lines.some(L => !L.r.length) && !confirm('아직 값이 없는 칸이 있습니다. 그래도 저장할까요?')) return;
+  if (E.lines.length && E.lines.some(L => !L.r.length) && !confirm('아직 값이 없는 칸이 있습니다. 그래도 저장할까요?')) return;
   $('#busyText').textContent = '이미지 만드는 중…'; $('#busy').hidden = false;
   try {
     const blob = await exportImage();
@@ -276,7 +304,7 @@ async function open(opts) {
   const img = new Image();
   await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('사진을 열지 못했습니다')); img.src = url; });
   Object.assign(E, { open: true, img, url, W: img.naturalWidth, H: img.naturalHeight, opts, undo: [], draft: null, pid: null, dirty: false,
-    lines: (opts.lines || []).map(L => ({ a: L.a, b: L.b, r: [...(L.r || [])] })) });
+    lines: (opts.lines || []).map(L => ({ a: L.a, b: L.b, r: [...(L.r || [])] })), strokes: (opts.strokes || []).map(st => ({ ...st, pts: [...st.pts] })), ink: null, mode: 'dim' });
   E.act = E.lines.length ? firstEmpty(0) : -1;
   $('#dimTitle').textContent = opts.title || '치수 넣기';
   $('#dim').hidden = false;
@@ -327,7 +355,7 @@ function bind() {
   });
   $('#dimUndo').addEventListener('click', () => {
     const s = E.undo.pop(); if (!s) return;
-    const o = JSON.parse(s); E.lines = o.lines; E.act = o.act; changed();
+    const o = JSON.parse(s); E.lines = o.lines; E.strokes = o.strokes || []; E.act = o.act; changed();
   });
   $('#dimDelLine').addEventListener('click', () => {
     if (E.act < 0) return;
@@ -335,6 +363,12 @@ function bind() {
     if (L.r.length && !confirm(`${no(E.act)} 선과 측정값 ${L.r.length}개를 지울까요?`)) return;
     snapshot(); E.lines.splice(E.act, 1);
     E.act = E.lines.length ? Math.min(E.act, E.lines.length - 1) : -1; changed();
+  });
+  $('#dimTools').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.mode) E.mode = b.dataset.mode;
+    if (b.dataset.color) E.color = b.dataset.color;
+    render(); renderList();
   });
   $('#dimSave').addEventListener('click', save);
   $('#dimShare').addEventListener('click', async () => {
