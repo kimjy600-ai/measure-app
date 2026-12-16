@@ -1,5 +1,5 @@
 'use strict';
-/* 실측 노트 v0.3 — 1단계: 현장 폴더 → PDF 가져오기 → 페이지 보기 → 도면 뒤에 사진 페이지 끼우기
+/* 실측 노트 v0.4 — 1단계: 현장 폴더 → PDF 가져오기 → 페이지 보기 → 도면 뒤에 사진 페이지 끼우기
  * 모든 데이터(PDF, 사진)는 폰 안(IndexedDB)에만 저장됩니다. */
 {
 const $ = s => document.querySelector(s);
@@ -120,6 +120,7 @@ function docMenu(btn, id) {
       const f = others[parseInt(pick, 10) - 1]; if (!f) return;
       d.folderId = f.id; await DB.put('docs', d); renderHome();
     }],
+    ['📄 실측 PDF로 저장', () => exportDoc(id)],
     ['삭제', async () => { if (confirm(`"${d.name}"을(를) 지울까요?\n끼워 넣은 사진 페이지도 함께 지워집니다.`)) { await deleteDoc(d); renderHome(); } }, true],
   ]);
 }
@@ -173,19 +174,22 @@ async function renderThumb(pdf, p, width) {
 /* ---------- PDF 보기 ---------- */
 const C = { doc: null, pdf: null, items: [], idx: 0, task: null, url: null, gen: 0 };
 
-function buildItems() {
-  const d = C.doc; C.items = [];
+function buildItems() { C.items = itemsOf(C.doc); }
+// 문서의 페이지 순서: 도면 1쪽, 그 뒤 사진·디테일, 도면 2쪽 … (화면 목록과 PDF 내보내기가 같이 씀)
+function itemsOf(d) {
+  const items = [];
   for (let p = 1; p <= d.pages; p++) {
-    C.items.push({ t: 'pdf', p });
+    items.push({ t: 'pdf', p });
     let n = 0;   // 도면 p쪽 뒤에 붙는 페이지 번호: p-1, p-2 …
     d.inserts.filter(i => i.after === p).sort((a, b) => a.created - b.created).forEach(ins => {
       ins.details ||= [];
-      C.items.push({ t: 'photo', p, n: ++n, ins });
+      items.push({ t: 'photo', p, n: ++n, ins });
       // 디테일 사진: 4장씩 한 페이지 (1장 크게 / 2장 반씩 / 3~4장 4칸), 5장부터 다음 페이지
       for (let c = 0; c * 4 < ins.details.length; c++)
-        C.items.push({ t: 'detail', p, n: ++n, ins, chunk: c, ids: ins.details.slice(c * 4, c * 4 + 4) });
+        items.push({ t: 'detail', p, n: ++n, ins, chunk: c, ids: ins.details.slice(c * 4, c * 4 + 4) });
     });
   }
+  return items;
 }
 const itemLabel = it => it.t === 'pdf' ? `${it.p}쪽` : `${it.p}-${it.n}쪽`;
 const furOf = p => C.doc.labels?.[p - 1] || '';
@@ -453,6 +457,101 @@ async function dimPdf(it) {
     });
   } catch (err) { busy(''); alert('치수 화면을 열지 못했습니다.\n' + err.message); }
 }
+
+/* ---------- PDF 한 파일로 내보내기 ----------
+ * 앱 화면 순서 그대로: 도면 쪽은 원본 그대로(확대해도 선명), 사진·디테일 페이지는 A3 가로 이미지로 */
+const A3 = [1190.55, 841.89], PX = [2480, 1754];   // A3 가로 (pt) / 150dpi 그림 크기
+const FONT = '"Noto Sans KR","Malgun Gothic",system-ui,sans-serif';
+function fitDraw(g, im, x, y, w, h) {
+  const k = Math.min(w / im.width, h / im.height), dw = im.width * k, dh = im.height * k;
+  g.drawImage(im, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+}
+async function bitmapOf(id) { const b = await DB.get('blobs', id); return b ? await createImageBitmap(b) : null; }
+function canvasPage() { const c = document.createElement('canvas'); [c.width, c.height] = PX; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); return [c, g]; }
+const label = it => it.t === 'pdf' ? `${it.p}쪽` : `${it.p}-${it.n}쪽`;
+
+async function photoPageImage(d, it, folder) {
+  const [c, g] = canvasPage(), [W, H] = PX, pad = 36, pw = (W - pad * 3) * 2 / 3, fur = d.labels?.[it.p - 1] || '';
+  g.fillStyle = '#2a2d31'; g.fillRect(pad, pad, pw, H - pad * 2);
+  const im = await bitmapOf(it.ins.photos[0]); if (im) { fitDraw(g, im, pad, pad, pw, H - pad * 2); im.close(); }
+  const x = pad * 2 + pw + 24, mw = W - x - pad; let y = pad + 60;
+  g.fillStyle = '#ddd'; g.fillRect(pad * 2 + pw, pad, 2, H - pad * 2);
+  const text = (t, size, color = '#1d2228', weight = 400) => { g.font = `${weight} ${size}px ${FONT}`; g.fillStyle = color; g.fillText(t, x, y, mw); y += size * 1.5; };
+  const head = t => { y += 20; g.fillStyle = '#ddd'; g.fillRect(x, y - 30, mw, 2); y += 20; text(t, 34, '#1d2228', 700); };
+  g.textBaseline = 'alphabetic';
+  text(fur || d.name, 60, '#1d2228', 700);
+  text(folder, 32, '#6b7580'); text(fmtDate(it.ins.created), 32, '#6b7580'); text(`도면 ${it.p}쪽 뒤 · ${label(it)}`, 32, '#6b7580');
+  head('치수 (mm)');
+  const mk = await DB.get('blobs', MK(it.ins.photos[0]));
+  if (mk?.lines?.length) mk.lines.forEach((L, i) => text(`${i + 1}.  ${L.r.length ? Math.min(...L.r).toLocaleString('ko-KR') : '—'}`, 38, '#1d2228', 600));
+  else text('–', 32, '#6b7580');
+  head('특이사항'); text('–', 32, '#6b7580');
+  return c;
+}
+async function detailPageImage(d, it) {
+  const [c, g] = canvasPage(), [W, H] = PX, pad = 36, fur = d.labels?.[it.p - 1] || '';
+  g.textBaseline = 'alphabetic';
+  g.font = `700 34px ${FONT}`; g.fillStyle = '#1d2228'; g.textAlign = 'left'; g.fillText(`${fur || d.name} · 디테일`, pad, pad + 30);
+  g.font = `400 30px ${FONT}`; g.fillStyle = '#6b7580'; g.textAlign = 'right'; g.fillText(label(it), W - pad, pad + 30); g.textAlign = 'left';
+  const n = it.ids.length, cols = n === 1 ? 1 : 2, rows = n <= 2 ? 1 : 2, gap = 40, top = pad + 60, cap = 50;
+  const tw = (W - pad * 2 - gap * (cols - 1)) / cols, th = (H - top - pad - gap * (rows - 1)) / rows;
+  for (let j = 0; j < n; j++) {
+    const x = pad + (j % cols) * (tw + gap), y = top + Math.floor(j / cols) * (th + gap), no = it.chunk * 4 + j + 1;
+    g.fillStyle = '#2a2d31'; g.fillRect(x, y, tw, th - cap);
+    const im = await bitmapOf(it.ids[j]); if (im) { fitDraw(g, im, x, y, tw, th - cap); im.close(); }
+    g.fillStyle = '#e8483f'; g.beginPath(); g.arc(x + 18, y + th - cap / 2, 17, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#fff'; g.font = `800 22px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(no), x + 18, y + th - cap / 2 + 1);
+    g.fillStyle = '#1d2228'; g.font = `400 28px ${FONT}`; g.textAlign = 'left'; g.fillText(`디테일 ${no}`, x + 46, y + th - cap / 2 + 1);
+    g.textBaseline = 'alphabetic';
+  }
+  return c;
+}
+async function exportDoc(id) {
+  try {
+    busy('PDF 만드는 중…');
+    const d = await DB.get('docs', id); if (!d) return busy('');
+    const folder = S.folders.find(f => f.id === d.folderId)?.name || (await DB.get('folders', d.folderId))?.name || '';
+    const bytes = new Uint8Array(await (await DB.get('blobs', d.pdfBlobId)).arrayBuffer());
+    const { PDFDocument } = PDFLib, out = await PDFDocument.create();
+    let src = null, raster = null;
+    try { src = await PDFDocument.load(bytes, { ignoreEncryption: true }); } catch { /* 원본을 못 읽으면 그림으로 */ }
+    const items = itemsOf(d);
+    const addImage = async c => {
+      const jpg = await (await new Promise(r => c.toBlob(r, 'image/jpeg', 0.88))).arrayBuffer();
+      const img = await out.embedJpg(jpg), pg = out.addPage(A3);
+      pg.drawImage(img, { x: 0, y: 0, width: A3[0], height: A3[1] });
+    };
+    for (let k = 0; k < items.length; k++) {
+      const it = items[k];
+      busy(`PDF 만드는 중… ${k + 1}/${items.length}쪽`);
+      if (it.t === 'pdf') {
+        let ok = false;
+        if (src) try { const [pg] = await out.copyPages(src, [it.p - 1]); out.addPage(pg); ok = true; } catch {}
+        if (!ok) {   // 원본 쪽을 옮길 수 없으면 고해상도 그림으로
+          raster ??= await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+          const page = await raster.getPage(it.p), v = page.getViewport({ scale: 1 });
+          const vp = page.getViewport({ scale: 3000 / Math.max(v.width, v.height) });
+          const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+          const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+          await page.render({ canvasContext: g, viewport: vp }).promise;
+          const jpg = await (await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9))).arrayBuffer();
+          const img = await out.embedJpg(jpg), pg = out.addPage([v.width, v.height]);
+          pg.drawImage(img, { x: 0, y: 0, width: v.width, height: v.height });
+        }
+      } else if (it.t === 'photo') await addImage(await photoPageImage(d, it, folder));
+      else await addImage(await detailPageImage(d, it));
+    }
+    raster?.destroy();
+    out.setTitle(`${folder} ${d.name} 실측`);
+    const pdf = await out.save();
+    const t = new Date(), p2 = n => String(n).padStart(2, '0');
+    const name = `${[folder, d.name].filter(Boolean).join('_')}_실측_${t.getFullYear()}${p2(t.getMonth() + 1)}${p2(t.getDate())}.pdf`.replace(/[\\/:*?"<>|]/g, '_');
+    busy('');
+    DimEditor.offer(new File([pdf], name, { type: 'application/pdf' }),
+      `${items.length}쪽 · ${(pdf.length / 1048576).toFixed(1)}MB\n[태블릿에 저장]은 '내 파일 → 다운로드'에, [공유]는 카톡·드라이브로 보낼 수 있습니다.`, 'PDF를 만들었습니다');
+  } catch (err) { busy(''); alert('PDF를 만들지 못했습니다.\n' + err.message); }
+}
+$('#btnExport').addEventListener('click', () => C.doc && exportDoc(C.doc.id));
 
 /* 넘기기: 버튼, 화면 밀기, 키보드 화살표 */
 $('#btnPrev').addEventListener('click', () => show(C.idx - 1));

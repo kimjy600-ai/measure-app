@@ -282,6 +282,14 @@ async function exportImage() {
 }
 
 let lastFile = null;
+// 만든 파일을 [공유] / [태블릿에 저장]으로 내보내는 창 (PDF 내보내기에서도 씀)
+function offer(file, text, title = '저장했습니다') {
+  lastFile = file;
+  $('#dimDoneTitle').textContent = title;
+  $('#dimDoneTxt').textContent = text;
+  $('#dimShare').hidden = !(navigator.canShare && navigator.canShare({ files: [file] }));
+  $('#dimDone').hidden = false;
+}
 async function save() {
   if (E.lines.length && E.lines.some(L => !L.r.length) && !confirm('아직 값이 없는 칸이 있습니다. 그래도 저장할까요?')) return;
   $('#busyText').textContent = '이미지 만드는 중…'; $('#busy').hidden = false;
@@ -291,11 +299,8 @@ async function save() {
     E.dirty = false;
     const d = new Date(), p = n => String(n).padStart(2, '0');
     const name = `${(E.opts.fileBase || '치수').replace(/[\\/:*?"<>|]/g, '_')}_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.jpg`;
-    lastFile = new File([blob], name, { type: 'image/jpeg' });
     $('#busy').hidden = true;
-    $('#dimDoneTxt').textContent = E.opts.savedText || '앱에 저장했습니다.';
-    $('#dimShare').hidden = !(navigator.canShare && navigator.canShare({ files: [lastFile] }));
-    $('#dimDone').hidden = false;
+    offer(new File([blob], name, { type: 'image/jpeg' }), E.opts.savedText || '앱에 저장했습니다.');
   } catch (err) { $('#busy').hidden = true; alert('이미지를 만들지 못했습니다.\n' + err.message); }
 }
 
@@ -380,12 +385,12 @@ function bind() {
     const u = URL.createObjectURL(lastFile), a = document.createElement('a');
     a.href = u; a.download = lastFile.name; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(u), 5000);
-    toast('다운로드 폴더에 저장했습니다');
+    toast(`다운로드 폴더에 저장했습니다 · ${lastFile.name}`);
   });
   $('#dimDoneClose').addEventListener('click', () => { $('#dimDone').hidden = true; });
   let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (E.open) layout(); }, 150); });
 }
 bind();
 
-window.DimEditor = { open, close, isOpen: () => E.open, laser, _test: { addReading, koreanToNumber, E } };
+window.DimEditor = { open, close, offer, isOpen: () => E.open, laser, _test: { addReading, koreanToNumber, E } };
 })();

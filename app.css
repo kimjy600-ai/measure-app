@@ -150,3 +150,4 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
 .dimtools .wd.on{background:#dfe6f3;color:inherit;outline:2px solid var(--acc)}
 .dimtools .wd[hidden]{display:none}
 .dimtools .wd:first-of-type{margin-left:6px}
+.dimtxt{white-space:pre-line}

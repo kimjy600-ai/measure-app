@@ -15,7 +15,7 @@
 <!-- 첫 화면: 현장 폴더 + PDF 목록 -->
 <section id="home" class="view">
   <aside class="side">
-    <div class="ttl">실측 노트<span class="ver">v0.3</span></div>
+    <div class="ttl">실측 노트<span class="ver">v0.4</span></div>
     <div class="sect">현장</div>
     <div id="folderList" class="flist"></div>
     <button id="btnNewFolder" class="link">＋ 새 현장 폴더</button>
@@ -45,7 +45,7 @@
     <button class="nav next" id="btnNext" aria-label="다음 페이지">›</button>
   </div>
   <aside class="panel">
-    <div class="ttl"><button id="btnBack" class="icon" aria-label="뒤로">←</button><b id="docName" class="ell"></b></div>
+    <div class="ttl"><button id="btnBack" class="icon" aria-label="뒤로">←</button><b id="docName" class="ell grow"></b><button id="btnExport" class="chip" title="도면·사진·치수를 PDF 한 파일로">📄 PDF 저장</button></div>
     <div id="pageList" class="plist"></div>
     <div id="actions" class="actions"></div>
   </aside>
@@ -72,7 +72,7 @@
   </aside>
 </section>
 <div id="dimDone" class="busy" hidden><div class="box col">
-  <b>저장했습니다</b><span id="dimDoneTxt" class="dimtxt"></span>
+  <b id="dimDoneTitle">저장했습니다</b><span id="dimDoneTxt" class="dimtxt"></span>
   <button class="btn" id="dimShare">📤 공유 (삼성노트·카톡으로 보내기)</button>
   <button class="btn g" id="dimDownload">⬇ 태블릿에 이미지로 저장</button>
   <button class="btn g" id="dimDoneClose">닫기</button>
@@ -86,6 +86,7 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="lib/pdf.min.js"></script>
+<script src="lib/pdf-lib.min.js"></script>
 <script src="dim.js"></script>
 <script src="app.js"></script>
 </body>

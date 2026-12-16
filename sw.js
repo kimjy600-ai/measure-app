@@ -1,6 +1,6 @@
 // 인터넷이 없어도 앱이 열리도록 파일을 폰에 저장해 둡니다. 파일을 고치면 VERSION을 올립니다.
-const VERSION = 'v0.3-4';
-const FILES = ['./', 'index.html', 'app.css', 'app.js', 'dim.js', 'lib/pdf.min.js', 'lib/pdf.worker.min.js',
+const VERSION = 'v0.4-1';
+const FILES = ['./', 'index.html', 'app.css', 'app.js', 'dim.js', 'lib/pdf.min.js', 'lib/pdf.worker.min.js', 'lib/pdf-lib.min.js',
   'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'test.html'];
 // 브라우저가 들고 있는 옛 파일(최대 10분)을 쓰지 않고 항상 서버에서 새로 받음
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))); self.skipWaiting(); });
