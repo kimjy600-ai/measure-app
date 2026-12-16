@@ -145,3 +145,8 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
 .dimtools .sw.on{background:#dfe6f3;color:inherit;outline:2px solid var(--acc)}
 .dimtools .sw[hidden]{display:none}
 .dimhint{top:66px}
+.dimtools .wd{width:40px;padding:0;display:flex;align-items:center;justify-content:center}
+.dimtools .wd::after{content:"";width:22px;height:var(--w);border-radius:5px;background:#333}
+.dimtools .wd.on{background:#dfe6f3;color:inherit;outline:2px solid var(--acc)}
+.dimtools .wd[hidden]{display:none}
+.dimtools .wd:first-of-type{margin-left:6px}
