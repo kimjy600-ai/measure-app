@@ -1,5 +1,5 @@
 'use strict';
-/* 실측 노트 v0.5 — 1단계: 현장 폴더 → PDF 가져오기 → 페이지 보기 → 도면 뒤에 사진 페이지 끼우기
+/* 실측 노트 v0.6 — 1단계: 현장 폴더 → PDF 가져오기 → 페이지 보기 → 도면 뒤에 사진 페이지 끼우기
  * 모든 데이터(PDF, 사진)는 폰 안(IndexedDB)에만 저장됩니다. */
 {
 const $ = s => document.querySelector(s);
@@ -29,9 +29,16 @@ const DB = {
   },
   all(s) { return this.req(s, 'readonly', st => st.getAll()); },
   get(s, k) { return this.req(s, 'readonly', st => st.get(k)); },
-  put(s, v, k) { return this.req(s, 'readwrite', st => st.put(v, k)); },
-  del(s, k) { return this.req(s, 'readwrite', st => st.delete(k)); },
+  put(s, v, k) { changedNow(s, k, v); return this.req(s, 'readwrite', st => st.put(v, k)); },
+  del(s, k) { changedNow(s, k); return this.req(s, 'readwrite', st => st.delete(k)); },
 };
+
+// 고친 현장을 백업(backup.js)에 알림: 보기 화면이면 그 문서의 현장, 첫 화면이면 고른 현장
+function changedNow(s, k, v) {
+  if (typeof k === 'string' && k.startsWith('cfg:')) return;
+  const fid = s === 'folders' ? (v?.id || k) : s === 'docs' && v?.folderId ? v.folderId : (C.doc && !$('#doc').hidden ? C.doc.folderId : S.folderId);
+  Backup.touch(fid, s === 'blobs' && v instanceof Blob ? k : null);
+}
 
 /* ---------- 공용 ---------- */
 function busy(text) { $('#busyText').textContent = text; $('#busy').hidden = !text; }
@@ -102,6 +109,7 @@ function folderMenu(btn, id) {
   const f = S.folders.find(x => x.id === id);
   menu(btn, [
     ['이름 바꾸기', async () => { const n = prompt('폴더 이름', f.name)?.trim(); if (n) { f.name = n; await DB.put('folders', f); renderHome(); } }],
+    ['💾 백업 파일로 내보내기', () => Backup.exportFolder(id)],
     ['폴더 삭제', async () => {
       const docs = S.docs.filter(d => d.folderId === id);
       if (!confirm(`"${f.name}" 폴더를 지울까요?${docs.length ? `\n안의 PDF ${docs.length}개와 사진도 모두 지워집니다.` : ''}`)) return;
@@ -247,7 +255,7 @@ async function openDoc(id, push = true) {
   } catch (err) { busy(''); alert('PDF를 열지 못했습니다.\n' + err.message); }
 }
 function showHome() {
-  $('#doc').hidden = true; $('#home').hidden = false;
+  $('#doc').hidden = true; $('#home').hidden = false; Backup.flush();
   C.pdf?.destroy(); C.pdf = null; C.doc = null; C.gen++;
   renderHome();
 }
@@ -624,6 +632,7 @@ $('#btnRotateOk').addEventListener('click', () => document.body.classList.add('p
   try { await DB.open(); }
   catch (err) { alert('폰 저장 공간을 열지 못했습니다.\n' + err.message); return; }
   await renderHome();
+  Backup.start({ DB, MK, itemsOf, S, busy, toast, renderHome, fmtDate, esc });
   history.replaceState({}, '', location.pathname);
   if ('serviceWorker' in navigator) {
     // 새 버전이 들어오면 한 번 자동으로 다시 열기 (치수 화면에서 작업 중일 때는 하지 않음)

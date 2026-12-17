@@ -15,11 +15,12 @@
 <!-- 첫 화면: 현장 폴더 + PDF 목록 -->
 <section id="home" class="view">
   <aside class="side">
-    <div class="ttl">실측 노트<span class="ver">v0.5</span></div>
+    <div class="ttl">실측 노트<span class="ver">v0.6</span></div>
     <div class="sect">현장</div>
     <div id="folderList" class="flist"></div>
     <button id="btnNewFolder" class="link">＋ 새 현장 폴더</button>
     <div class="grow"></div>
+    <div id="bkBox" class="bkbox"></div>
     <a class="link small" href="test.html">레이저 · 음성 시험 페이지</a>
   </aside>
   <main class="main">
@@ -79,6 +80,7 @@
   <button class="btn g" id="dimDoneClose">닫기</button>
 </div></div>
 
+<input type="file" id="bkInput" accept=".zip,application/zip" hidden>
 <input type="file" id="pdfInput" accept="application/pdf,.pdf" hidden>
 <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
 
@@ -89,6 +91,8 @@
 <script src="lib/pdf.min.js"></script>
 <script src="lib/pdf-lib.min.js"></script>
 <script src="dim.js"></script>
+<script src="backup.js"></script>
+<script src="drive.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
