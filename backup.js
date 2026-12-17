@@ -197,7 +197,9 @@ const Backup = (() => {
 
   /* ---------- PC '실측' 폴더 연결 ---------- */
   let dir = null, scanned = new Map();   // 폴더 id → 그 현장의 하위 폴더
-  const canLink = 'showDirectoryPicker' in window;
+  // 폴더 연결은 PC만. 요즘 안드로이드 크롬도 폴더 고르기가 되지만 태블릿은 드라이브 올리기를 씀 (손가락이 주 입력이면 태블릿으로 봄)
+  const touchFirst = navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches;
+  const canLink = 'showDirectoryPicker' in window && !touchFirst;
   async function granted(ask) {
     if (!dir) return false;
     let p = await dir.queryPermission({ mode: 'readwrite' });
