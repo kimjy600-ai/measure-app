@@ -136,7 +136,8 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
 .busy .box.col{flex-direction:column;align-items:stretch;gap:8px;min-width:280px;max-width:90vw}
 .busy .box.col b{font-size:17px}
 .dimtxt{font-weight:500;font-size:13px;color:var(--dim)}
-.dtile .x.dm{right:46px}
+.dtile .x{left:6px;right:auto}   /* 삭제 ✕는 왼쪽 위, 치수는 오른쪽 위로 떨어뜨림 */
+.dtile .x.dm{left:auto;right:6px;width:auto;height:40px;border-radius:20px;padding:0 14px;background:var(--acc);font-weight:700;font-size:14px;box-shadow:0 1px 4px rgba(0,0,0,.3)}
 .dimtools{position:absolute;left:10px;top:10px;display:flex;gap:6px;z-index:2;background:rgba(255,255,255,.92);border-radius:14px;padding:5px;box-shadow:0 2px 8px rgba(0,0,0,.25)}
 .dimtools button{min-height:40px;padding:6px 12px;border-radius:10px;font-weight:700;font-size:14px}
 .dimtools button.on{background:var(--acc);color:#fff}
