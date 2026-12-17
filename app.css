@@ -158,3 +158,4 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
 .bkst{font-size:12px;color:var(--dim);padding:8px 8px 0;line-height:1.5}
 .bkst b{color:var(--ink)}
 .bkst .link.small{padding:6px 10px 6px 0}
+.ditem .fx{font-weight:500;font-size:12px;color:var(--dim)}

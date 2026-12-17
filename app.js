@@ -326,7 +326,7 @@ async function drawPhotoPage(it) {
     <h4>특이사항</h4><div class="dim">–</div>`;
   const mk = await DB.get('blobs', MK(it.ins.photos[0]));
   if (C.items[C.idx] !== it) return;
-  if (mk?.lines?.length) $('#photoDims').innerHTML = mk.lines.map((L, i) => `${i + 1}. ${L.r.length ? Math.min(...L.r).toLocaleString('ko-KR') : '—'}`).join('<br>');
+  if (mk?.lines?.length) $('#photoDims').innerHTML = mk.lines.map((L, i) => `${i + 1}. ${esc(DimEditor.valText(L))}`).join('<br>');
   const b = await shownBlob(it.ins.photos[0]);
   if (C.items[C.idx] !== it) return;
   if (C.url) URL.revokeObjectURL(C.url);
@@ -539,7 +539,7 @@ async function photoPageImage(d, it, folder) {
   text(folder, 32, '#6b7580'); text(fmtDate(it.ins.created), 32, '#6b7580'); text(`도면 ${it.p}쪽 뒤 · ${label(it)}`, 32, '#6b7580');
   head('치수 (mm)');
   const mk = await DB.get('blobs', MK(it.ins.photos[0]));
-  if (mk?.lines?.length) mk.lines.forEach((L, i) => text(`${i + 1}.  ${L.r.length ? Math.min(...L.r).toLocaleString('ko-KR') : '—'}`, 38, '#1d2228', 600));
+  if (mk?.lines?.length) mk.lines.forEach((L, i) => text(`${i + 1}.  ${DimEditor.valText(L)}`, 38, '#1d2228', 600));
   else text('–', 32, '#6b7580');
   head('특이사항'); text('–', 32, '#6b7580');
   return c;

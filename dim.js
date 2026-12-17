@@ -87,6 +87,20 @@ function koreanToNumber(text) {
   return total + part + (cur ?? 0);
 }
 
+// 직접 입력: 숫자 하나 또는 빼기·더하기 식 ("6670-1130-730", "육천육백칠십 빼기 천백삼십") → { n: 결과, f: 식 }
+function parseEntry(text) {
+  const s = String(text).replace(/빼기|마이너스/g, '-').replace(/더하기|플러스/g, '+').replace(/[−–—]/g, '-');
+  const parts = s.split(/([+\-])/).map(x => x.trim()).filter(Boolean);
+  if (parts.filter(p => p !== '+' && p !== '-').length < 2) return { n: koreanToNumber(s), f: null };
+  let n = null, op = '+'; const terms = [];
+  for (const p of parts) {
+    if (p === '+' || p === '-') { op = p; continue; }
+    const v = koreanToNumber(p); if (v == null || Number.isNaN(v)) return { n: null, f: null };
+    terms.push((terms.length ? op : '') + v); n = n == null ? v : op === '+' ? n + v : n - v;
+  }
+  return { n, f: terms.join('') };
+}
+
 const laser = new GlmLaser();
 let wakeLock = null;
 async function keepAwake() {
@@ -110,11 +124,18 @@ const E = { open: false, img: null, W: 0, H: 0, lines: [], strokes: [], mode: 'd
   tool: null, eraser: null, lastEr: null, erased: false, zoom: { z: 1, tx: 0, ty: 0 }, base: null,
   leaving: false, fs: false };
 const ERASE_R = 14;   // 지우개 반지름 (화면 px)
-const valOf = L => L.r.length ? Math.min(...L.r) : null;
-const warnOf = L => L.r.length > 1 && Math.max(...L.r) - Math.min(...L.r) > WARN_MM;
+// 보여 줄 값: 계산식으로 넣은 값이 있으면 마지막 계산 값(만들 크기), 없으면 잰 값 중 가장 작은 값
+const fxIdx = L => { if (!L.f) return -1; for (let j = L.r.length - 1; j >= 0; j--) if (L.f[j]) return j; return -1; };
+const plain = L => L.r.filter((_, j) => !L.f?.[j]);
+const valOf = L => { const j = fxIdx(L); if (j >= 0) return L.r[j]; const p = plain(L); return p.length ? Math.min(...p) : null; };
+// 계산식으로 넣은 값의 식 (예: 6670-1130-730 → 4,810). L.f는 L.r과 같은 순서 (식이 아니면 null)
+const fOf = L => { const j = fxIdx(L); return j >= 0 ? L.f[j] : ''; };
+const valText = L => { const v = valOf(L); return v == null ? '—' : fmt(v) + (fOf(L) ? ` (${fOf(L)})` : ''); };
+const lineData = L => ({ a: L.a, b: L.b, r: [...(L.r || [])], ...(L.f ? { f: [...L.f] } : {}) });
+const warnOf = L => { const p = plain(L); return fxIdx(L) < 0 && p.length > 1 && Math.max(...p) - Math.min(...p) > WARN_MM; };
 
 function snapshot() { E.undo.push(JSON.stringify({ lines: E.lines, strokes: E.strokes, act: E.act })); if (E.undo.length > 60) E.undo.shift(); }
-function changed() { E.dirty = true; render(); renderList(); E.opts?.onChange?.(E.lines.map(L => ({ a: L.a, b: L.b, r: L.r })), E.strokes); }
+function changed() { E.dirty = true; render(); renderList(); E.opts?.onChange?.(E.lines.map(lineData), E.strokes); }
 
 /* ---------- 그리기 ---------- */
 function layout() {
@@ -162,7 +183,7 @@ function drawStroke(g, st, f, k) {
 }
 // 치수 칸 그리기. 반환: 칸 사각형 (누르기 판정용)
 function drawLabel(g, L, i, a, b, k, style) {
-  const v = valOf(L), text = `${no(i)} ${v == null ? '—' : fmt(v)}${warnOf(L) && style !== 'out' ? ' ⚠' : ''}`;
+  const v = valOf(L), text = `${no(i)} ${valText(L)}${warnOf(L) && style !== 'out' ? ' ⚠' : ''}`;
   const out = style === 'out';   // 저장 이미지: 글자·칸을 작고 얇게 (사진을 덜 가리게)
   g.font = `700 ${Math.round((out ? 16 : 18) * k)}px system-ui,"Noto Sans KR","Malgun Gothic",sans-serif`;
   const w = g.measureText(text).width + (out ? 8 : 14) * k, h = (out ? 21 : 27) * k;
@@ -209,7 +230,7 @@ function renderList() {
     : E.lines.map((L, i) => {
         const v = valOf(L);
         return `<div class="ditem ${i === E.act ? 'act' : ''} ${v != null ? 'done' : ''}" data-li="${i}" role="button">
-          <span class="no">${no(i)}</span><b>${v == null ? (i === E.act ? '측정 기다리는 중' : '—') : fmt(v) + ' mm'}</b>${warnOf(L) ? '<span class="warn" title="값 차이가 10mm보다 큽니다. 다시 재 보세요">⚠ 차이 큼</span>' : ''}
+          <span class="no">${no(i)}</span><b>${v == null ? (i === E.act ? '측정 기다리는 중' : '—') : fmt(v) + ' mm'}${fOf(L) ? `<small class="fx"> = ${fOf(L)}</small>` : ''}</b>${warnOf(L) ? '<span class="warn" title="값 차이가 10mm보다 큽니다. 다시 재 보세요">⚠ 차이 큼</span>' : ''}
           ${L.r.length > 1 || (i === E.act && L.r.length) ? `<div class="rds">${L.r.map((r, j) => `<button data-rd="${i}:${j}" aria-label="${fmt(r)} 지우기">${fmt(r)}${i === E.act ? ' ✕' : ''}</button>`).join('')}</div>` : ''}</div>`;
       }).join('');
   $('#dimList .act')?.scrollIntoView({ block: 'nearest' });
@@ -340,11 +361,13 @@ function bindCanvas() {
 }
 const firstEmpty = fallback => { const i = E.lines.findIndex(L => !L.r.length); return i >= 0 ? i : fallback; };
 
-function addReading(mm, src) {
+function addReading(mm, src, formula) {
   if (!E.open) return;
   if (E.act < 0) { toast('먼저 사진에 선을 그어 주세요'); return; }
   snapshot();
-  E.lines[E.act].r.push(mm);
+  const L = E.lines[E.act];
+  if (formula || L.f) { L.f ||= []; while (L.f.length < L.r.length) L.f.push(null); L.f.push(formula || null); }
+  L.r.push(mm);
   beep(); changed();
   const box = document.querySelector('#dimList .act'); box?.classList.remove('flash'); void box?.offsetWidth; box?.classList.add('flash');
 }
@@ -368,7 +391,7 @@ function compose(img, W, H, lines, strokes, foot = 0) {
 async function marked(blob, rec) {
   if (!blob || !(rec?.lines?.length || rec?.strokes?.length)) return null;
   const img = await createImageBitmap(blob);
-  try { return compose(img, img.width, img.height, (rec.lines || []).map(L => ({ a: L.a, b: L.b, r: L.r || [] })), rec.strokes || []).c; }
+  try { return compose(img, img.width, img.height, (rec.lines || []).map(lineData), rec.strokes || []).c; }
   finally { img.close(); }
 }
 async function exportImage() {
@@ -427,7 +450,7 @@ async function open(opts) {
   await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('사진을 열지 못했습니다')); img.src = url; });
   Object.assign(E, { open: true, img, url, W: img.naturalWidth, H: img.naturalHeight, opts, undo: [], draft: null, pid: null, dirty: false, leaving: false,
     zoom: { z: 1, tx: 0, ty: 0 }, eraser: null, lastEr: null, tool: null,
-    lines: (opts.lines || []).map(L => ({ a: L.a, b: L.b, r: [...(L.r || [])] })), strokes: (opts.strokes || []).map(st => ({ ...st, pts: [...st.pts] })), ink: null, mode: 'dim' });
+    lines: (opts.lines || []).map(lineData), strokes: (opts.strokes || []).map(st => ({ ...st, pts: [...st.pts] })), ink: null, mode: 'dim' });
   touches.clear(); pinch = null;
   E.act = E.lines.length ? firstEmpty(0) : -1;
   $('#dimTitle').textContent = opts.title || '치수 넣기';
@@ -476,7 +499,7 @@ function bind() {
     if (rd) {
       const [i, j] = rd.dataset.rd.split(':').map(Number);
       if (i !== E.act) { E.act = i; render(); renderList(); return; }
-      snapshot(); E.lines[i].r.splice(j, 1); changed(); return;
+      snapshot(); E.lines[i].r.splice(j, 1); E.lines[i].f?.splice(j, 1); changed(); return;
     }
     const it = e.target.closest('[data-li]'); if (it) { E.act = +it.dataset.li; render(); renderList(); }
   });
@@ -488,11 +511,12 @@ function bind() {
   });
   $('#dimType').addEventListener('click', () => {
     if (E.act < 0) return;
-    const t = prompt(`${no(E.act)} 치수 (mm)\n숫자로 쓰거나 키보드 🎤로 말해도 됩니다`, '');
+    const t = prompt(`${no(E.act)} 치수 (mm)\n숫자로 쓰거나 키보드 🎤로 말해도 됩니다\n빼고 더한 값도 됩니다: 6670-1130-730`, '');
     if (t == null || !t.trim()) return;
-    const n = koreanToNumber(t);
-    if (n == null || Number.isNaN(n) || n <= 0) { alert(`"${t}"에서 숫자를 찾지 못했습니다`); return; }
-    addReading(n, 'type');
+    const { n, f } = parseEntry(t);
+    if (n == null || Number.isNaN(n) || n <= 0) { alert(`"${t}"에서 ${f ? '0보다 큰 값이 나오지 않습니다' : '숫자를 찾지 못했습니다'}`); return; }
+    addReading(n, 'type', f);
+    if (f) toast(`${fmt(n)} = ${f}`);
   });
   $('#dimUndo').addEventListener('click', () => {
     const s = E.undo.pop(); if (!s) return;
@@ -528,5 +552,5 @@ function bind() {
 }
 bind();
 
-window.DimEditor = { open, close, back, offer, marked, isOpen: () => E.open, laser, _test: { addReading, koreanToNumber, E } };
+window.DimEditor = { open, close, back, offer, marked, isOpen: () => E.open, laser, valText, _test: { addReading, koreanToNumber, parseEntry, E } };
 })();

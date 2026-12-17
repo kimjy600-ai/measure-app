@@ -86,8 +86,9 @@ const Backup = (() => {
     const L = [`현장: ${meta.folder.name}`, `백업: ${fmtDate(meta.saved)}`, '치수 값은 같은 선을 여러 번 잰 것 중 가장 작은 값(mm). 괄호 안은 잰 값 전부.', ''];
     const no = i => i < 20 ? String.fromCharCode(0x2460 + i) : `(${i + 1})`;
     const dims = rec => (rec?.lines || []).map((l, i) => {
-      const r = l.r || [], v = r.length ? Math.min(...r) : null;
-      return `    ${no(i)} ${v == null ? '— (안 잼)' : v.toLocaleString('ko-KR')}${r.length > 1 ? `  (${r.join(', ')})` : ''}${r.length > 1 && Math.max(...r) - v > 10 ? '  ⚠ 차이 큼' : ''}`;
+      const r = l.r || [], fi = l.f ? r.map((_, j) => j).filter(j => l.f[j]).pop() ?? -1 : -1, p = r.filter((_, j) => !l.f?.[j]);
+      const v = fi >= 0 ? r[fi] : p.length ? Math.min(...p) : null, fx = fi >= 0 ? l.f[fi] : null;
+      return `    ${no(i)} ${v == null ? '— (안 잼)' : v.toLocaleString('ko-KR')}${fx ? `  (= ${fx})` : ''}${r.length > 1 ? `  (${r.join(', ')})` : ''}${fi < 0 && p.length > 1 && Math.max(...p) - v > 10 ? '  ⚠ 차이 큼' : ''}`;
     });
     const ink = rec => rec?.strokes?.length ? [`    + 손글씨 ${rec.strokes.length}획 (그림으로만 있음)`] : [];
     for (const d of meta.docs) {
