@@ -376,11 +376,12 @@ function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = fals
 
 /* ---------- 저장: 원본 크기 이미지 한 장 ---------- */
 // 사진 + 손글씨 + 치수선·칸을 원본 크기 그림 하나로 (저장 이미지 · 앱 사진 페이지 · 실측 PDF 공용)
-function compose(img, W, H, lines, strokes, foot = 0) {
+function compose(img, W, H, lines, strokes, foot = 0, s = 1) {   // s: 화면용으로 줄여 그릴 때 (좌표는 원본 픽셀 그대로)
   const k = Math.max(W, H) / 900;
-  const c = document.createElement('canvas'); c.width = W; c.height = H + foot;
+  const c = document.createElement('canvas'); c.width = Math.round(W * s); c.height = Math.round((H + foot) * s);
   const g = c.getContext('2d');
   g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  if (s !== 1) g.scale(s, s);
   g.drawImage(img, 0, 0, W, H);
   strokes.forEach(st => drawStroke(g, st, q => q, 1));
   lines.forEach(L => drawLine(g, L.a, L.b, k, '#e8483f'));
@@ -388,10 +389,11 @@ function compose(img, W, H, lines, strokes, foot = 0) {
   return { c, g, k };
 }
 // 앱이 부름: 치수(rec = { lines, strokes })가 있으면 그려 넣은 캔버스, 없으면 null
-async function marked(blob, rec) {
+async function marked(blob, rec, max = 0) {   // max: 긴 변을 이 크기로 줄여 그림 (화면용, 0이면 원본 크기)
   if (!blob || !(rec?.lines?.length || rec?.strokes?.length)) return null;
   const img = await createImageBitmap(blob);
-  try { return compose(img, img.width, img.height, (rec.lines || []).map(lineData), rec.strokes || []).c; }
+  const s = max ? Math.min(1, max / Math.max(img.width, img.height)) : 1;
+  try { return compose(img, img.width, img.height, (rec.lines || []).map(lineData), rec.strokes || [], 0, s).c; }
   finally { img.close(); }
 }
 async function exportImage() {
@@ -463,6 +465,7 @@ async function open(opts) {
 function close() {
   if (!E.open) return;
   E.open = false; $('#dim').hidden = true; $('#dimDone').hidden = true;
+  if (!$('#dimEntry').hidden) $('#dimEntryCancel').click();
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   E.fs = false;
   URL.revokeObjectURL(E.url); E.img = null;
@@ -471,6 +474,7 @@ function close() {
 // 브라우저 [뒤로]: 화면의 ← 버튼으로 나갈 때만 닫음. 손바닥이 뒤로를 건드려도 작업 화면이 안 닫히게
 function back() {
   if (E.leaving) return close();
+  if (!$('#dimEntry').hidden) { $('#dimEntryCancel').click(); history.pushState({ ...(history.state || {}), dim: 1 }, '', location.hash || '#dim'); return; }   // 뒤로 = 입력 창 닫기
   history.pushState({ ...(history.state || {}), dim: 1 }, '', location.hash || '#dim');
   toast('나가려면 오른쪽 칸 맨 위의 ← 버튼을 누르세요');
 }
@@ -509,15 +513,63 @@ function bind() {
     for (let s = 1; s <= n; s++) { const i = (E.act + s) % n; if (!E.lines[i].r.length) { E.act = i; render(); renderList(); return; } }
     E.act = (E.act + 1) % n; render(); renderList();
   });
+  /* 직접 입력 창 — 2026-12-18 오룡고: 창 안에 🎤 버튼 (키보드 마이크 찾아 누르지 않게) */
+  const inp = $('#dimEntryIn'), sub = $('#dimEntrySub'), mic = $('#dimMic');
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null, local = false;
+  const hint = '숫자를 쓰거나 🎤를 누르고 말하세요 · 빼고 더한 값도 됩니다';
+  const preview = () => {
+    const t = inp.value.trim(); sub.classList.remove('ok');
+    if (!t) { sub.textContent = hint; return; }
+    const { n, f } = parseEntry(t);
+    if (n != null && !Number.isNaN(n) && n > 0) { sub.textContent = `→ ${fmt(n)} mm${f ? `  (= ${f})` : ''}`; sub.classList.add('ok'); }
+    else sub.textContent = f ? '0보다 큰 값이 나오지 않습니다' : '숫자를 찾지 못했습니다';
+  };
+  const stopMic = () => { try { rec?.abort(); } catch {} rec = null; mic.classList.remove('on'); };
+  const closeEntry = () => { stopMic(); $('#dimEntry').hidden = true; inp.blur(); };
+  const commit = () => {
+    const t = inp.value.trim(); if (!t) return closeEntry();
+    const { n, f } = parseEntry(t);
+    if (n == null || Number.isNaN(n) || n <= 0) { preview(); inp.focus(); return; }
+    closeEntry(); addReading(n, 'type', f);
+    if (f) toast(`${fmt(n)} = ${f}`);
+  };
+  function listen() {
+    if (rec) return stopMic();
+    if (!SR) { sub.textContent = '이 브라우저는 말로 넣기를 지원하지 않습니다 (키보드 🎤를 쓰세요)'; return; }
+    inp.blur();   // 키보드를 내려 화면을 가리지 않게
+    const r = rec = new SR();
+    r.lang = 'ko-KR'; r.interimResults = true; r.maxAlternatives = 3; r.continuous = false;
+    if (local) r.processLocally = true;
+    r.onstart = () => { mic.classList.add('on'); sub.classList.remove('ok'); sub.textContent = '듣는 중… 숫자를 말하세요 (예: 천백칠십이, 육천육백칠십 빼기 천백삼십)'; };
+    r.onresult = e => {
+      const res = e.results[e.results.length - 1], alts = Array.from(res, a => a.transcript);
+      const good = alts.find(a => { const { n } = parseEntry(a); return n != null && !Number.isNaN(n) && n > 0; });
+      inp.value = (good ?? alts[0]).trim();
+      if (res.isFinal) preview(); else sub.textContent = `들린 말: "${alts[0]}" …`;
+    };
+    r.onerror = e => {
+      if (rec !== r) return;
+      if (e.error === 'network' && !local) { local = true; rec = null; mic.classList.remove('on'); return listen(); }   // 인터넷 없으면 기기 안 인식으로 한 번 더
+      sub.textContent = { 'not-allowed': '마이크가 막혀 있습니다 → 주소창 왼쪽 아이콘(또는 앱 정보) → 권한 → 마이크 허용',
+        'network': '인터넷이 없어서 알아듣지 못했습니다 · 숫자로 써 주세요',
+        'language-not-supported': '이 기기에 한국어 음성 자료가 없습니다 (인터넷 되는 곳에서는 됩니다)',
+        'no-speech': '말소리를 듣지 못했습니다 · 🎤를 다시 누르세요', 'aborted': hint }[e.error] || ('말로 넣기 오류: ' + e.error);
+    };
+    r.onend = () => { if (rec === r) { rec = null; mic.classList.remove('on'); } };
+    try { r.start(); } catch (err) { rec = null; sub.textContent = '말로 넣기를 시작하지 못했습니다: ' + err.message; }
+  }
   $('#dimType').addEventListener('click', () => {
     if (E.act < 0) return;
-    const t = prompt(`${no(E.act)} 치수 (mm)\n숫자로 쓰거나 키보드 🎤로 말해도 됩니다\n빼고 더한 값도 됩니다: 6670-1130-730`, '');
-    if (t == null || !t.trim()) return;
-    const { n, f } = parseEntry(t);
-    if (n == null || Number.isNaN(n) || n <= 0) { alert(`"${t}"에서 ${f ? '0보다 큰 값이 나오지 않습니다' : '숫자를 찾지 못했습니다'}`); return; }
-    addReading(n, 'type', f);
-    if (f) toast(`${fmt(n)} = ${f}`);
+    $('#dimEntryTitle').textContent = `${no(E.act)} 치수 (mm)`;
+    inp.value = ''; preview(); $('#dimEntry').hidden = false; inp.focus();
   });
+  inp.addEventListener('input', preview);
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') closeEntry(); });
+  mic.addEventListener('click', listen);
+  $('#dimEntryOk').addEventListener('click', commit);
+  $('#dimEntryCancel').addEventListener('click', closeEntry);
+  $('#dimEntry').addEventListener('click', e => { if (e.target.id === 'dimEntry') closeEntry(); });
   $('#dimUndo').addEventListener('click', () => {
     const s = E.undo.pop(); if (!s) return;
     const o = JSON.parse(s); E.lines = o.lines; E.strokes = o.strokes || []; E.act = o.act; changed();

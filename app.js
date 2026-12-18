@@ -1,5 +1,5 @@
 'use strict';
-/* 실측 노트 v0.6 — 1단계: 현장 폴더 → PDF 가져오기 → 페이지 보기 → 도면 뒤에 사진 페이지 끼우기
+/* 실측 노트 v0.7 — 1단계: 현장 폴더 → PDF 가져오기 → 페이지 보기 → 도면 뒤에 사진 페이지 끼우기
  * 모든 데이터(PDF, 사진)는 폰 안(IndexedDB)에만 저장됩니다. */
 {
 const $ = s => document.querySelector(s);
@@ -188,16 +188,17 @@ const C = { doc: null, pdf: null, items: [], idx: 0, task: null, url: null, gen:
  * hide: 숨길 그림 id / src: 그림 id → 원본 { photo: 사진 id } 또는 { pdf: 쪽 } / own: 자기 치수가 있는 사진 id */
 async function scanOuts(d) {
   const hide = new Set(), src = new Map(), own = new Set(), recs = new Map();
-  for (const ins of d.inserts) for (const id of [...ins.photos, ...(ins.details || [])]) {
-    const r = await DB.get('blobs', MK(id)); if (!r) continue;
-    recs.set(id, r); if (r.lines?.length || r.strokes?.length) own.add(id);
-  }
+  const ids = d.inserts.flatMap(ins => [...ins.photos, ...(ins.details || [])]);
+  (await Promise.all(ids.map(id => DB.get('blobs', MK(id))))).forEach((r, j) => {   // 한꺼번에 읽기 (하나씩 기다리면 사진이 많을 때 느림)
+    if (!r) return; recs.set(ids[j], r); if (r.lines?.length || r.strokes?.length) own.add(ids[j]);
+  });
   for (const ins of d.inserts) for (const id of [...ins.photos, ...(ins.details || [])]) {
     const r = recs.get(id); if (!r?.out || r.out === id) continue;
     src.set(r.out, { photo: id });
     if ((ins.details || []).includes(r.out) && !own.has(r.out)) hide.add(r.out);   // 그 그림 위에 따로 그린 것이 있으면 숨기지 않음
   }
-  for (let p = 1; p <= d.pages; p++) { const r = await DB.get('blobs', MK(`pdf:${d.id}:${p}`)); if (r?.out) src.set(r.out, { pdf: p }); }
+  const pr = await Promise.all(Array.from({ length: d.pages }, (_, j) => DB.get('blobs', MK(`pdf:${d.id}:${j + 1}`))));
+  pr.forEach((r, j) => { if (r?.out) src.set(r.out, { pdf: j + 1 }); });
   return { hide, src, own };
 }
 async function rebuild() { Object.assign(C, await scanOuts(C.doc)); buildItems(); }
@@ -209,11 +210,24 @@ async function dropPhoto(id, ins) {
     ins.details = ins.details.filter(x => x !== r.out); await DB.del('blobs', r.out); await DB.del('blobs', MK(r.out));
   }
 }
-// 사진에 치수가 있으면 그려 넣은 그림(Blob), 없으면 원본
+// 사진에 치수가 있으면 그려 넣은 그림(Blob), 없으면 원본 — 화면용
+// 2026-12-18 오룡고: 사진 페이지가 늦게 뜸 → 화면 크기(긴 변 1800)로 그리고, 치수가 그대로면 만든 그림을 다시 씀
+const SHOWN = new Map();
 async function shownBlob(id) {
-  const b = await DB.get('blobs', id); if (!b) return null;
-  const c = await DimEditor.marked(b, await DB.get('blobs', MK(id)));
-  return c ? await new Promise(res => c.toBlob(res, 'image/jpeg', 0.85)) : b;
+  const [b, rec] = await Promise.all([DB.get('blobs', id), DB.get('blobs', MK(id))]); if (!b) return null;
+  if (!(rec?.lines?.length || rec?.strokes?.length)) return b;
+  const sig = b.size + '|' + JSON.stringify([rec.lines, rec.strokes]), hit = SHOWN.get(id);
+  if (hit?.sig === sig) return hit.blob;
+  const c = await DimEditor.marked(b, rec, 1800);
+  const out = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.85));
+  SHOWN.delete(id); SHOWN.set(id, { sig, blob: out });
+  if (SHOWN.size > 40) SHOWN.delete(SHOWN.keys().next().value);
+  return out;
+}
+// 다음 페이지를 미리 만들어 둠 (넘길 때 바로 뜨게)
+function warm(i) {
+  const it = C.items[i]; if (!it || it.t === 'pdf') return;
+  (it.t === 'photo' ? [it.ins.photos[0]] : it.ids).reduce((p, id) => p.then(() => shownBlob(id)).catch(() => {}), Promise.resolve());
 }
 
 function buildItems() { C.items = itemsOf(C.doc, C.hide); }
@@ -266,30 +280,56 @@ function renderList() {
   $('#pageList').innerHTML = C.items.map((it, i) => it.t === 'pdf'
     ? `<button class="pitem" data-i="${i}"><div class="m"><canvas data-thumb="${it.p}"></canvas></div><div class="ell"><b>${itemLabel(it)}</b>${furOf(it.p) ? `<span>${esc(furOf(it.p))}</span>` : '<span>도면</span>'}</div></button>`
     : it.t === 'photo'
-      ? `<button class="pitem photo" data-i="${i}"><div class="m"><img data-photo="${esc(it.ins.photos[0])}" alt=""></div><div class="ell"><b>${itemLabel(it)} <span class="tag">사진</span></b><span>${fmtDate(it.ins.created).slice(5)}</span></div></button>`
-      : `<button class="pitem photo" data-i="${i}"><div class="m"><img data-photo="${esc(it.ids[0])}" alt=""></div><div class="ell"><b>${itemLabel(it)} <span class="tag blue">디테일</span></b><span>${it.ids.length}장</span></div></button>`).join('');
-  fillThumbs(C.gen);
+      ? `<button class="pitem photo" data-i="${i}"><div class="m"><canvas data-photo="${esc(it.ins.photos[0])}"></canvas></div><div class="ell"><b>${itemLabel(it)} <span class="tag">사진</span></b><span>${fmtDate(it.ins.created).slice(5)}</span></div></button>`
+      : `<button class="pitem photo" data-i="${i}"><div class="m"><canvas data-photo="${esc(it.ids[0])}"></canvas></div><div class="ell"><b>${itemLabel(it)} <span class="tag blue">디테일</span></b><span>${it.ids.length}장</span></div></button>`).join('');
+  fillThumbs();
 }
-async function fillThumbs(gen) {
-  for (const img of document.querySelectorAll('#pageList img[data-photo]')) {
-    const b = await DB.get('blobs', img.dataset.photo); if (gen !== C.gen) return;
-    if (b) { const u = URL.createObjectURL(b); img.onload = () => URL.revokeObjectURL(u); img.src = u; }
+/* 왼쪽 목록 미리보기 — 2026-12-18 오룡고: 사진 넣을 때마다 목록 전체(큰 사진·도면 쪽 전부)를 다시 그려서 느렸음
+ * → 작은 그림을 만들어 메모리에 두고 다시 씀, 화면에 보이는(곧 보일) 것만 만듦 */
+const TH = new Map(); let thObs = null, thQ = [], thTok = 0, thRun = -1;   // thRun: 지금 돌고 있는 목록 번호 (예전 목록 일이 멈춰도 새 목록은 따로 돎)
+const thKey = el => el.dataset.photo ? 'p:' + el.dataset.photo : `d:${C.doc?.id}:${el.dataset.thumb}`;
+function putThumb(cv, bm) { cv.width = bm.width; cv.height = bm.height; cv.getContext('2d').drawImage(bm, 0, 0); }
+function fillThumbs() {
+  thObs?.disconnect(); thQ = []; thTok++;
+  thObs = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) { thObs.unobserve(e.target); thQ.push(e.target); }
+    pumpThumbs();
+  }, { rootMargin: '400px 0px' });
+  for (const cv of document.querySelectorAll('#pageList canvas[data-photo],#pageList canvas[data-thumb]')) {
+    const bm = TH.get(thKey(cv)); if (bm) putThumb(cv, bm); else thObs.observe(cv);
   }
-  for (const cv of document.querySelectorAll('#pageList canvas[data-thumb]')) {
-    if (gen !== C.gen || !C.pdf) return;
-    try {
-      const page = await C.pdf.getPage(+cv.dataset.thumb), v = page.getViewport({ scale: 1 });
-      const vp = page.getViewport({ scale: 124 / v.width });
-      cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
-      await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
-    } catch { /* 문서를 닫으면 중단 */ }
+}
+async function pumpThumbs() {
+  const tok = thTok; if (thRun === tok) return; thRun = tok;
+  try {
+    while (thQ.length && tok === thTok) {
+      const cv = thQ.shift(); if (!cv.isConnected) continue;
+      const k = thKey(cv); let bm = TH.get(k);
+      try { if (!bm) { bm = await makeThumb(cv); if (bm) TH.set(k, bm); if (TH.size > 400) { const o = TH.keys().next().value; TH.get(o).close?.(); TH.delete(o); } } } catch { bm = null; }   // 문서를 닫으면 중단
+      if (bm && cv.isConnected) putThumb(cv, bm);
+    }
+  } finally { if (thRun === tok) thRun = -1; }
+}
+async function makeThumb(cv) {
+  if (cv.dataset.photo) {
+    const b = await DB.get('blobs', cv.dataset.photo); if (!b) return null;
+    const im = await createImageBitmap(b);
+    try { const s = 160 / Math.max(im.width, im.height); return await createImageBitmap(im, { resizeWidth: Math.round(im.width * s), resizeHeight: Math.round(im.height * s), resizeQuality: 'medium' }); }
+    finally { im.close(); }
   }
+  if (!C.pdf) return null;
+  const page = await C.pdf.getPage(+cv.dataset.thumb), v = page.getViewport({ scale: 1 });
+  const vp = page.getViewport({ scale: 124 / v.width });
+  const off = document.createElement('canvas'); off.width = Math.round(vp.width); off.height = Math.round(vp.height);
+  await page.render({ canvasContext: off.getContext('2d'), viewport: vp }).promise;
+  return await createImageBitmap(off);
 }
 $('#pageList').addEventListener('click', e => { const b = e.target.closest('.pitem'); if (b) show(+b.dataset.i); });
 
 async function show(i) {
   C.idx = Math.max(0, Math.min(C.items.length - 1, i));
   const it = C.items[C.idx];
+  zReset();
   document.querySelectorAll('#pageList .pitem').forEach(b => b.classList.toggle('sel', +b.dataset.i === C.idx));
   document.querySelector(`#pageList .pitem[data-i="${C.idx}"]`)?.scrollIntoView({ block: 'nearest' });
   $('#btnPrev').disabled = C.idx === 0; $('#btnNext').disabled = C.idx === C.items.length - 1;
@@ -298,21 +338,23 @@ async function show(i) {
   if (it.t === 'pdf') await drawPage(it.p);
   else if (it.t === 'photo') await drawPhotoPage(it);
   else await drawDetailPage(it);
+  if (C.items[C.idx] === it) warm(C.idx + 1);
 }
 
-async function drawPage(p) {
+async function drawPage(p, zs = 1) {   // zs: 확대한 배율 → 그만큼 촘촘하게 다시 그림 (화면 크기는 그대로)
   const st = $('#stage'), cv = $('#pageCanvas');
   C.task?.cancel();
   const page = await C.pdf.getPage(p), v = page.getViewport({ scale: 1 });
   const fit = Math.min((st.clientWidth - 16) / v.width, (st.clientHeight - 16) / v.height);
   const dpr = Math.min(devicePixelRatio || 1, 2.5);
-  const vp = page.getViewport({ scale: fit * dpr });
+  const cap = Math.sqrt(12e6 / (v.width * v.height));   // 그림 하나 1,200만 화소까지 (태블릿 메모리)
+  const vp = page.getViewport({ scale: Math.min(fit * dpr * zs, Math.max(cap, fit * dpr)) });
   const off = document.createElement('canvas'); off.width = Math.round(vp.width); off.height = Math.round(vp.height);
   C.task = page.render({ canvasContext: off.getContext('2d'), viewport: vp });
   try { await C.task.promise; } catch { return; }          // 다른 페이지로 넘어가면 취소됨
   if (C.items[C.idx]?.p !== p || C.items[C.idx]?.t !== 'pdf') return;
   cv.width = off.width; cv.height = off.height;
-  cv.style.width = Math.round(vp.width / dpr) + 'px'; cv.style.height = Math.round(vp.height / dpr) + 'px';
+  cv.style.width = Math.round(v.width * fit) + 'px'; cv.style.height = Math.round(v.height * fit) + 'px';
   cv.getContext('2d').drawImage(off, 0, 0);
 }
 
@@ -324,6 +366,7 @@ async function drawPhotoPage(it) {
     <div class="dim">${esc(folder?.name || '')}<br>${fmtDate(it.ins.created)}<br>도면 ${it.p}쪽 뒤 · ${itemLabel(it)}</div>
     <h4>치수 (mm)</h4><div class="dim" id="photoDims">–</div>
     <h4>특이사항</h4><div class="dim">–</div>`;
+  $('#photoImg').removeAttribute('src'); box.hidden = false;   // 페이지부터 보여 주고 사진은 되는 대로
   const mk = await DB.get('blobs', MK(it.ins.photos[0]));
   if (C.items[C.idx] !== it) return;
   if (mk?.lines?.length) $('#photoDims').innerHTML = mk.lines.map((L, i) => `${i + 1}. ${esc(DimEditor.valText(L))}`).join('<br>');
@@ -332,7 +375,6 @@ async function drawPhotoPage(it) {
   if (C.url) URL.revokeObjectURL(C.url);
   C.url = b ? URL.createObjectURL(b) : '';
   $('#photoImg').src = C.url;
-  box.hidden = false;
 }
 
 function fitA3(box) {
@@ -351,11 +393,11 @@ async function drawDetailPage(it) {
     <div class="cap"><span class="num">${it.chunk * 4 + j + 1}</span>디테일 ${it.chunk * 4 + j + 1}</div>
     <button class="x dm" data-dm="${esc(id)}" aria-label="이 사진에 치수 넣기">📏 치수</button>
     <button class="x" data-dx="${esc(id)}" aria-label="이 디테일 사진 삭제">✕</button></div>`).join('');
-  for (let j = 0; j < n; j++) {
-    const b = await shownBlob(it.ids[j]); if (C.items[C.idx] !== it) return;
-    if (b) { const u = URL.createObjectURL(b); C.durls.push(u); g.querySelector(`img[data-d="${j}"]`).src = u; }
-  }
-  box.hidden = false;
+  box.hidden = false;   // 칸부터 보여 주고 그림은 되는 대로 채움
+  await Promise.all(it.ids.map(async (id, j) => {
+    const b = await shownBlob(id); if (C.items[C.idx] !== it || !b) return;
+    const u = URL.createObjectURL(b); C.durls.push(u); g.querySelector(`img[data-d="${j}"]`).src = u;
+  }));
 }
 $('#detGrid').addEventListener('click', async e => {
   const dm = e.target.closest('[data-dm]'); if (dm) return dimPhoto(C.items[C.idx], dm.dataset.dm);
@@ -609,15 +651,95 @@ async function exportDoc(id) {
 }
 $('#btnExport').addEventListener('click', () => C.doc && exportDoc(C.doc.id));
 
-/* 넘기기: 버튼, 화면 밀기, 키보드 화살표 */
+/* 넘기기: 버튼, 화면 밀기, 키보드 화살표
+ * 확대 (2026-12-18 오룡고): 도면 쪽·사진 페이지를 두 손가락으로 벌려 확대, 한 손가락으로 이동, 두 번 톡 = 확대/원래대로, PC는 마우스 휠.
+ * 확대했을 때는 밀어도 안 넘어감 (‹ › 버튼은 됨). 도면은 손을 떼면 그 배율로 다시 그려 글씨가 선명해짐 */
 $('#btnPrev').addEventListener('click', () => show(C.idx - 1));
 $('#btnNext').addEventListener('click', () => show(C.idx + 1));
-let sx = null, sy = null;
-$('#stage').addEventListener('pointerdown', e => { sx = e.clientX; sy = e.clientY; });
-$('#stage').addEventListener('pointerup', e => {
-  if (sx == null) return; const dx = e.clientX - sx, dy = e.clientY - sy; sx = null;
-  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) show(C.idx + (dx < 0 ? 1 : -1));
-});
+const Z = { s: 1, x: 0, y: 0, el: null, rt: 0 };
+const zEl = () => { const it = C.items[C.idx]; return it?.t === 'pdf' ? $('#pageCanvas') : it?.t === 'photo' ? $('#photoPage') : null; };
+function zApply() {
+  if (!Z.el) return;
+  Z.el.style.transformOrigin = '0 0';
+  Z.el.style.transform = Z.s === 1 ? '' : `translate(${Z.x}px,${Z.y}px) scale(${Z.s})`;
+  $('#zoomReset').hidden = Z.s === 1;
+}
+function zReset() {
+  if (Z.el) Z.el.style.transform = '';
+  Z.s = 1; Z.x = Z.y = 0; Z.el = null; clearTimeout(Z.rt); $('#zoomReset').hidden = true;
+}
+function zClamp() {   // 확대한 그림이 화면 밖으로 다 나가지 않게
+  const st = $('#stage'), W = st.clientWidth, H = st.clientHeight, el = Z.el, m = 40;
+  const bx = el.offsetLeft, by = el.offsetTop, w = el.offsetWidth * Z.s, h = el.offsetHeight * Z.s;
+  Z.x = w > W - 2 * m ? Math.min(m - bx, Math.max(W - m - bx - w, Z.x)) : (W - w) / 2 - bx;
+  Z.y = h > H - 2 * m ? Math.min(m - by, Math.max(H - m - by - h, Z.y)) : (H - h) / 2 - by;
+}
+function zSharp() {   // 도면: 손 뗀 뒤 그 배율로 선명하게 다시 그림
+  clearTimeout(Z.rt);
+  const it = C.items[C.idx]; if (it?.t !== 'pdf') return;
+  Z.rt = setTimeout(() => { if (C.items[C.idx] === it && Z.s > 1) drawPage(it.p, Z.s); }, 350);
+}
+function zTo(s2, fx, fy) {   // (fx, fy) 화면 칸 안의 점을 그 자리에 두고 배율 바꾸기
+  Z.el ||= zEl(); if (!Z.el) return;
+  s2 = Math.min(8, Math.max(1, s2));
+  const bx = Z.el.offsetLeft, by = Z.el.offsetTop;
+  Z.x = fx - bx - (fx - bx - Z.x) * s2 / Z.s; Z.y = fy - by - (fy - by - Z.y) * s2 / Z.s; Z.s = s2;
+  if (s2 === 1) Z.x = Z.y = 0; else zClamp();
+  zApply();
+}
+$('#zoomReset').addEventListener('click', () => { const z = Z.s; zReset(); if (z > 1 && C.items[C.idx]?.t === 'pdf') drawPage(C.items[C.idx].p); });
+{
+  const st = $('#stage'), P = new Map();
+  let g = null, multi = false, tap = null;
+  const loc = e => { const r = st.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const pinchStart = () => {
+    const [a, b] = [...P.values()];
+    g = { pinch: true, d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, m0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, s0: Z.s, x0: Z.x, y0: Z.y };
+  };
+  const panStart = p => { g = { p0: p, x0: Z.x, y0: Z.y, t: Date.now() }; };
+  st.addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    if (!P.size) { multi = false; Z.el ||= zEl(); }
+    P.set(e.pointerId, loc(e));
+    try { st.setPointerCapture(e.pointerId); } catch {}
+    if (P.size === 2 && Z.el) { multi = true; pinchStart(); }
+    else if (P.size === 1) panStart(P.get(e.pointerId));
+  });
+  st.addEventListener('pointermove', e => {
+    if (!P.has(e.pointerId) || !g) return;
+    P.set(e.pointerId, loc(e));
+    if (g.pinch && P.size >= 2) {
+      const [a, b] = [...P.values()], d = Math.hypot(a.x - b.x, a.y - b.y), m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const s = Math.min(8, Math.max(1, g.s0 * d / g.d0)), bx = Z.el.offsetLeft, by = Z.el.offsetTop;
+      Z.x = m.x - bx - (g.m0.x - bx - g.x0) / g.s0 * s; Z.y = m.y - by - (g.m0.y - by - g.y0) / g.s0 * s; Z.s = s;
+      if (s === 1) Z.x = Z.y = 0; else zClamp();
+      zApply();
+    } else if (!g.pinch && Z.s > 1 && Z.el) {
+      const p = P.get(e.pointerId); Z.x = g.x0 + p.x - g.p0.x; Z.y = g.y0 + p.y - g.p0.y; zClamp(); zApply();
+    }
+  });
+  const up = e => {
+    if (!P.has(e.pointerId)) return;
+    const p = loc(e); P.delete(e.pointerId);
+    if (g?.pinch) { if (P.size === 1) panStart([...P.values()][0]); else if (!P.size) g = null; zSharp(); return; }
+    if (P.size || !g) return;
+    const dx = p.x - g.p0.x, dy = p.y - g.p0.y, quick = Date.now() - g.t < 300, wasZoomed = Z.s > 1; g = null;
+    if (multi || e.type === 'pointercancel') return;
+    if (wasZoomed) zSharp();
+    else if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) { show(C.idx + (dx < 0 ? 1 : -1)); return; }
+    if (quick && Math.hypot(dx, dy) < 12) {   // 두 번 톡
+      if (tap && Date.now() - tap.t < 350 && Math.hypot(p.x - tap.x, p.y - tap.y) < 40) {
+        tap = null;
+        if (Z.s > 1) $('#zoomReset').click(); else { zTo(2.5, p.x, p.y); zSharp(); }
+      } else tap = { t: Date.now(), x: p.x, y: p.y };
+    }
+  };
+  st.addEventListener('pointerup', up); st.addEventListener('pointercancel', up);
+  st.addEventListener('wheel', e => {   // PC: 휠로 확대
+    if (!zEl()) return; e.preventDefault();
+    const p = loc(e); zTo(Z.s * (e.deltaY < 0 ? 1.2 : 1 / 1.2), p.x, p.y); zSharp();
+  }, { passive: false });
+}
 addEventListener('keydown', e => {
   if ($('#doc').hidden) return;
   if (e.key === 'ArrowRight' || e.key === 'PageDown') show(C.idx + 1);

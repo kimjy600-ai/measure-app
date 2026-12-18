@@ -15,7 +15,7 @@
 <!-- 첫 화면: 현장 폴더 + PDF 목록 -->
 <section id="home" class="view">
   <aside class="side">
-    <div class="ttl">실측 노트<span class="ver">v0.6</span></div>
+    <div class="ttl">실측 노트<span class="ver">v0.7</span></div>
     <div class="sect">현장</div>
     <div id="folderList" class="flist"></div>
     <button id="btnNewFolder" class="link">＋ 새 현장 폴더</button>
@@ -44,6 +44,7 @@
     </div>
     <button class="nav prev" id="btnPrev" aria-label="이전 페이지">‹</button>
     <button class="nav next" id="btnNext" aria-label="다음 페이지">›</button>
+    <button class="chip zoomr" id="zoomReset" hidden>⤢ 원래 크기</button>
   </div>
   <aside class="panel">
     <div class="ttl"><button id="btnBack" class="icon" aria-label="뒤로">←</button><b id="docName" class="ell grow"></b><button id="btnExport" class="chip" title="도면·사진·치수를 PDF 한 파일로">📄 PDF 저장</button></div>
@@ -78,6 +79,13 @@
   <button class="btn" id="dimShare">📤 공유 (삼성노트·카톡으로 보내기)</button>
   <button class="btn g" id="dimDownload">⬇ 태블릿에 이미지로 저장</button>
   <button class="btn g" id="dimDoneClose">닫기</button>
+</div></div>
+
+<div id="dimEntry" class="busy entry" hidden><div class="box col">
+  <b id="dimEntryTitle">치수 (mm)</b>
+  <div class="erow"><input id="dimEntryIn" type="text" autocomplete="off" enterkeyhint="done" placeholder="예: 1172 · 6670-1130-730"><button class="btn mic" id="dimMic" aria-label="말로 넣기">🎤</button></div>
+  <span id="dimEntrySub" class="dimtxt">숫자를 쓰거나 🎤를 누르고 말하세요 · 빼고 더한 값도 됩니다</span>
+  <div class="row2"><button class="btn g" id="dimEntryCancel">취소</button><button class="btn" id="dimEntryOk">넣기</button></div>
 </div></div>
 
 <input type="file" id="bkInput" accept=".zip,application/zip" hidden>
