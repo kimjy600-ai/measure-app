@@ -83,17 +83,6 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
 .menu button{padding:12px 14px;text-align:left;border-radius:8px;font-size:15px}
 .menu button:active{background:var(--soft)}
 .menu button.danger{color:var(--red)}
-.rotate{display:none}
-@media (orientation:portrait) and (max-width:700px){
-  .rotate{display:flex;position:fixed;inset:0;z-index:40;background:#1d2228;color:#fff;align-items:center;justify-content:center;text-align:center;padding:24px}
-  .rotate .phone-ic{font-size:44px;margin-bottom:8px}
-  .rotate p{color:#aeb6bf;margin:6px 0 18px}
-  .rotate .chip{color:var(--ink)}
-  body.portrait-ok .rotate{display:none}
-  body.portrait-ok .view{flex-direction:column}
-  body.portrait-ok .side,body.portrait-ok .panel{width:auto;max-height:45vh;border:0;border-top:1px solid var(--line)}
-  body.portrait-ok .side{order:2}
-}
 
 /* 디테일 사진 페이지: 장수에 맞춰 1칸 / 2칸 / 4칸 */
 .a3.det{flex-direction:column;gap:1.2%}
@@ -172,3 +161,36 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
 .bkst b{color:var(--ink)}
 .bkst .link.small{padding:6px 10px 6px 0}
 .ditem .fx{font-weight:500;font-size:12px;color:var(--dim)}
+
+/* 화면 크기에 따라 자동 배치 (v0.8, 갤럭시 폴드용)
+ * - 넓은 가로 화면(태블릿·폰 가로·폴드 펼쳐서 가로): 지금까지처럼 왼쪽 크게 보기 + 오른쪽 조작 칸
+ * - 펼친 세로 화면(폴드 안쪽 화면·태블릿 세로, 폭 600px 이상): 위에 도면·사진 크게, 아래 조작 칸
+ * - 접은 화면(폴드 바깥 화면·폰 세로, 폭 600px 미만): 치수 화면은 사진만 크게 + 아래 버튼 한 줄 (치수 목록 숨김, 값은 사진 위 칸에 보임) */
+@media (min-width:600px) and (orientation:portrait){
+  #doc,#dim{flex-direction:column}
+  #doc .panel,#dim .panel{width:auto;height:38vh;flex:none;border-left:0;border-top:1px solid var(--line)}
+  #doc .panel{display:grid;grid-template-columns:1.2fr 1fr;grid-template-rows:auto 1fr;gap:6px 12px}
+  #doc .panel .ttl{grid-column:1/-1}
+  #doc .actions{overflow-y:auto}
+  #dim .panel{display:grid;grid-template-columns:1.3fr 1fr;grid-template-rows:auto auto auto 1fr;gap:6px 12px}
+  #dim .panel .ttl{grid-column:1;grid-row:1}
+  #dim .panel .laser{grid-column:2;grid-row:1}
+  #dim .panel .dlist{grid-column:1;grid-row:2/5}
+  #dimSave{align-self:start}
+}
+@media (max-width:599px){
+  .view{flex-direction:column}
+  .side{width:auto;max-height:42vh;border-right:0;border-bottom:1px solid var(--line)}
+  .main{padding:8px 10px}
+  .cards{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px}
+  #doc .panel{width:auto;height:45vh;border-left:0;border-top:1px solid var(--line)}
+  #dim .panel{width:auto;flex:none;border-left:0;border-top:1px solid var(--line);padding:4px 8px 8px;display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  #dim .panel .ttl{grid-column:1/3;min-height:40px;font-size:15px}
+  #dim .panel .laser{grid-column:3/5;padding:4px 4px 4px 8px}
+  #dim .panel .row2{display:contents}
+  #dim .dlist,#dimSave{display:none}
+  #dim .row2 .btn{min-height:50px;padding:6px 2px;font-size:13px}
+  #dimType,#dimNextBtn{font-size:15px!important}
+  .dimtools{left:6px;top:6px;flex-wrap:wrap;max-width:calc(100% - 12px)}
+  .dimtools button{padding:6px 9px}
+}

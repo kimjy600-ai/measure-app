@@ -747,7 +747,6 @@ addEventListener('keydown', e => {
 });
 let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (C.doc) show(C.idx); }, 200); });
 
-$('#btnRotateOk').addEventListener('click', () => document.body.classList.add('portrait-ok'));
 
 /* ---------- 시작 ---------- */
 (async () => {
