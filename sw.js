@@ -1,5 +1,5 @@
 // 인터넷이 없어도 앱이 열리도록 파일을 폰에 저장해 둡니다. 파일을 고치면 VERSION을 올립니다.
-const VERSION = 'v0.8-3';
+const VERSION = 'v0.8-4';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'dim.js', 'backup.js', 'drive.js', 'lib/pdf.min.js', 'lib/pdf.worker.min.js', 'lib/pdf-lib.min.js',
   'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'test.html'];
 // 브라우저가 들고 있는 옛 파일(최대 10분)을 쓰지 않고 항상 서버에서 새로 받음

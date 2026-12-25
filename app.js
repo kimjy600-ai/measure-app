@@ -331,7 +331,7 @@ async function show(i) {
   const it = C.items[C.idx];
   zReset();
   document.querySelectorAll('#pageList .pitem').forEach(b => b.classList.toggle('sel', +b.dataset.i === C.idx));
-  document.querySelector(`#pageList .pitem[data-i="${C.idx}"]`)?.scrollIntoView({ block: 'nearest' });
+  document.querySelector(`#pageList .pitem[data-i="${C.idx}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   $('#btnPrev').disabled = C.idx === 0; $('#btnNext').disabled = C.idx === C.items.length - 1;
   renderActions(it);
   $('#pageCanvas').hidden = it.t !== 'pdf'; $('#photoPage').hidden = true; $('#detailPage').hidden = true;
